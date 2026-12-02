@@ -30,7 +30,7 @@
   // ---------- the match, exactly as server.py keeps it ----------
   const LOOK_KEYS = ['pos', 'x', 'y', 'scale', 'art', 'titleSize', 'titleX', 'titleY', 'divSize', 'divX', 'divY', 'logoSize',
     'titleColor', 'divColor', 'roundColor', 'dotSize', 'dotX', 'scoreX', 'nameGap', 'radius',
-    'margin', 'cardA', 'cardB', 'textA', 'textB', 'style', 'layout', 'smallU', 'titleEnd', 'leftLayout', 'leftFill'];
+    'margin', 'cardA', 'cardB', 'textA', 'textB', 'style', 'layout', 'smallU', 'titleEnd', 'leftLayout', 'leftFill', 'gridL'];
   const SCORE_KEYS = ['games', 'current_score1', 'current_score2', 'serving_team', 'server_number', 'first_server_team',
     'server_anchor', 'receiver_anchor', 'current_server', 'status', 'flipped'];
   const blankSetup = () => ({ division: '', round: '', team1: ['', ''], team2: ['', ''], best_of: 1, play_to: 11,

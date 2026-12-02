@@ -71,6 +71,9 @@
   .link div{display:flex;gap:8px}
   .link input{font:500 13px ui-monospace,Consolas,monospace;padding:9px 10px}
   .link button{padding:8px 12px;font-size:13px;white-space:nowrap}
+  .designs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+  .designs button{padding:9px 14px;font-size:14px}
+  .designs button.on{background:#f2e64a;border-color:#f2e64a;color:#0d2a17}
   .side{display:grid;gap:20px;align-content:start}
   .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);opacity:0;background:#f4f2ea;
          color:#0d2a17;padding:10px 18px;border-radius:999px;font-weight:700;transition:.25s;pointer-events:none}
@@ -129,6 +132,11 @@
           <div class="games" id="games">Not started: the referee starts it on the phone.</div>
         </div>
         <div class="preview" id="preview"><iframe src="scoreboard.html" title="Scoreboard preview" tabindex="-1"></iframe></div>
+        <label style="margin-top:16px">Board design</label>
+        <div class="designs" id="designs">
+          <button data-lay="side">Classic</button><button data-lay="grid">Grid</button><button data-lay="split">Split</button>
+          <button data-lay="header">Header bar</button><button data-lay="ivory">Ivory tab</button><button data-lay="compact">Compact</button>
+        </div>
         <div class="actions">
           <button id="toggleBoard">Hide scoreboard</button>
           <button class="primary" id="stinger">Play stinger</button>
@@ -220,6 +228,8 @@
       const started = setup.status !== 'NOT_STARTED';
       $('srvA').classList.toggle('on', started && board.serving === 0);
       $('srvB').classList.toggle('on', started && board.serving === 1);
+      const lay = ['grid', 'split', 'header', 'ivory', 'compact'].includes(board.layout) ? board.layout : 'side';
+      document.querySelectorAll('#designs button').forEach((b) => b.classList.toggle('on', b.dataset.lay === lay));
     } catch {
       $('status').classList.remove('live');
       $('statusText').textContent = window.WPC_CLOUD ? 'offline: check the internet' : 'server.py is not running';
@@ -260,6 +270,13 @@
     toast(r.watching ? 'Stinger playing' : 'Sent, but no stinger page is open (add it to OBS)');
   };
 
+  document.querySelectorAll('#designs button').forEach((b) => {
+    b.onclick = async () => {
+      document.querySelectorAll('#designs button').forEach((x) => x.classList.toggle('on', x === b));
+      await post('/state', { layout: b.dataset.lay });
+      toast(b.textContent + ' design is on air');
+    };
+  });
   $('stinger_on_game').onchange = (e) => post('/setup', { stinger_on_game: e.target.checked });
   $('switch_ends').onchange = (e) => post('/setup', { switch_ends: e.target.checked });
 

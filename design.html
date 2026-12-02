@@ -105,7 +105,7 @@
       <button id="creset">Reset colours</button>
     </fieldset>
     <fieldset><legend>Layout</legend>
-      <label>Board <select id="blay"><option value="side">Side by side: title and division on the left (old)</option><option value="stack">Stacked: title on top, division at the bottom (magazine)</option><option value="sidegrid">Side by side on the 8px grid (old board, rebuilt)</option></select></label>
+      <label>Board <select id="blay"><option value="side">Side by side: title and division on the left (old)</option><option value="stack">Stacked: title on top, division at the bottom (magazine)</option><option value="sidegrid">Side by side on the 8px grid (old board, rebuilt)</option><option value="grid">Grid: equal spacing</option><option value="split">Split</option><option value="header">Header bar</option><option value="ivory">Ivory tab</option><option value="compact">Compact</option></select></label>
       <label>Title and division size <select id="bsmall"><option value="2">2 grid squares tall</option><option value="1">1 grid square tall</option></select></label>
       <label>Title ends on vertical grid line <input type="number" id="btend" min="0" max="200" step="1" placeholder="auto" style="width:5em"> <small>(0 = the board's left edge, each line 8px; empty = the score column's line)</small></label>
       <label><input type="checkbox" id="sgrid"> Show grid (studio only, never on air)</label>
@@ -303,7 +303,7 @@
     if (st.titleColor) $('ctitle').value = st.titleColor;
     [['gcA', 'cardA'], ['gcB', 'cardB'], ['gtA', 'textA'], ['gtB', 'textB']].forEach(([id, k]) => { if (st[k]) $(id).value = st[k]; });
     $('lstyle').value = ['flat', 'mix'].includes(st.style) ? st.style : 'v2';
-    $('blay').value = st.layout === 'stack' || st.layout === 'sidegrid' ? st.layout : 'side';
+    $('blay').value = ['stack', 'sidegrid', 'grid', 'split', 'header', 'ivory', 'compact'].includes(st.layout) ? st.layout : 'side';
     $('bsmall').value = String(st.smallU) === '1' ? '1' : '2';
     if (document.activeElement !== $('btend')) $('btend').value = Number.isFinite(+st.titleEnd) && st.titleEnd !== null && st.titleEnd !== '' ? st.titleEnd : '';
     $('llay').value = ['spread', 'stack', 'grid', 'rows'].includes(st.leftLayout) ? st.leftLayout : 'edges';
