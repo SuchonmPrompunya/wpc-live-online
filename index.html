@@ -150,9 +150,9 @@
           <div class="link"><label>Referee (on a phone<span class="local-only"> on the same network</span>)</label>
             <div><input id="refUrl" readonly><button data-copy="refUrl">Copy</button><button id="openRef">Open</button></div></div>
           <div class="link"><label>OBS Browser Source · scoreboard (1920×1080)</label>
-            <div><input id="boardUrl" readonly><button data-copy="boardUrl">Copy</button></div></div>
+            <div><input id="boardUrl" readonly><button data-copy="boardUrl">Copy</button><button data-open="boardUrl">Open</button></div></div>
           <div class="link"><label>OBS Browser Source · stinger (1920×1080, on top)</label>
-            <div><input id="stingerUrl" readonly><button data-copy="stingerUrl">Copy</button></div></div>
+            <div><input id="stingerUrl" readonly><button data-copy="stingerUrl">Copy</button><button data-open="stingerUrl">Open</button></div></div>
         </div>
       </section>
     </div>
@@ -288,6 +288,7 @@
     };
   });
   $('openRef').onclick = () => window.open($('refUrl').value, '_blank');
+  document.querySelectorAll('[data-open]').forEach((b) => { b.onclick = () => window.open($(b.dataset.open).value, '_blank'); });
 
   // the board preview: the 1920x1080 page scaled down to the box
   const fit = () => {
