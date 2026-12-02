@@ -145,7 +145,7 @@
     return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('').slice(0, 40);
   }
 
-  function askPassword(message) {
+  function askPassword(message, tried) {
     return new Promise((resolve) => {
       const show = () => {
         const box = document.createElement('div');
@@ -159,11 +159,17 @@
           <button style="margin-top:14px;width:100%;font-size:17px;font-weight:700;padding:12px;border:0;border-radius:10px;
             background:#33a04c;color:#fff">Open</button></form>`;
         box.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.78)';
+        let done = false;
+        const finish = (v) => { if (done) return; done = true; clearInterval(t); box.remove(); removeEventListener('storage', onStore); resolve(v); };
         box.querySelector('form').onsubmit = (e) => {
           e.preventDefault();
           const v = box.querySelector('input').value.trim();
-          if (v) { box.remove(); resolve(v); }
+          if (v) finish(v);
         };
+        // signed in on another page or frame of this site (the names page around its preview): use that
+        const onStore = (e) => { if (e.key === KEYSTORE && e.newValue) finish(e.newValue); };
+        addEventListener('storage', onStore);
+        const t = setInterval(() => { const v = localStorage.getItem(KEYSTORE); if (v && v !== tried) { clearInterval(t); finish(v); } }, 1000);
         document.body.appendChild(box);
         box.querySelector('input').focus();
       };
@@ -183,9 +189,10 @@
     db = rtdb.getDatabase(app.initializeApp(FIREBASE));
     rtdb.onValue(rtdb.ref(db, '.info/connected'), (s) => { connected = !!s.val(); });
 
-    let pw = qs.get('k') || localStorage.getItem(KEYSTORE), message = '';
+    let pw = qs.get('k') || localStorage.getItem(KEYSTORE), message = '', tried = null;
     for (;;) {
-      if (!pw) pw = await askPassword(message);
+      if (!pw) pw = localStorage.getItem(KEYSTORE) !== tried && localStorage.getItem(KEYSTORE) || await askPassword(message, tried);
+      tried = pw;
       const k = await sha(pw);
       try {
         await rtdb.get(rtdb.ref(db, `e/${k}/m`));
@@ -195,7 +202,7 @@
         break;
       } catch (e) {
         if (!/permission/i.test(e.message || '')) { await new Promise((r) => setTimeout(r, 2000)); continue; }
-        localStorage.removeItem(KEYSTORE);
+        if (localStorage.getItem(KEYSTORE) === pw) localStorage.removeItem(KEYSTORE);
         pw = null; message = 'Wrong password, try again';
       }
     }
