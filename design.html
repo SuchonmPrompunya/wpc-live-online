@@ -114,6 +114,13 @@
       <label>Layout <select id="llay"><option value="rows">Rows: name level with team A, division level with team B, tag on bottom line</option><option value="grid">Grid: name on top line, tag on the middle line, division on bottom line</option><option value="edges">Name on top line, division + tag on bottom line</option><option value="spread">Spread evenly</option><option value="stack">Stack from the top (like the sketch)</option></select></label>
       <label>In the space <select id="lfill"><option value="">Nothing</option><option value="line">Team divider carried across</option><option value="logo">WPC mark</option></select></label>
     </fieldset>
+    <fieldset><legend>Split design colours</legend>
+      <label>Card from <input type="color" id="spA" value="#1f6935"></label>
+      <label>to <input type="color" id="spB" value="#124623"></label>
+      <label>Gold lines &amp; dot <input type="color" id="spG" value="#e6cf9c"></label>
+      <label>Tournament name <input type="color" id="spT" value="#f0dc8a"></label>
+      <button id="spreset">Reset split colours</button>
+    </fieldset>
     <fieldset><legend>Gradients</legend>
       <label>Style <select id="lstyle"><option value="flat">Flat yellow (sketch)</option><option value="v2">Gradient text (v2)</option><option value="mix">Mix: v2 green and black, flat light yellow</option></select></label>
       <label>Card from <input type="color" id="gcA" value="#33a04c"></label>
@@ -257,6 +264,9 @@
   $('dvreset').onclick = () => { ['dvx', 'dvy'].forEach(id => { $(id).value = 0; $(id + 'V').textContent = 0; }); send({ divX: 0, divY: 0 }); };
   $('tnreset').onclick = () => { ['tnx', 'tny'].forEach(id => { $(id).value = 0; $(id + 'V').textContent = 0; }); send({ titleX: 0, titleY: 0 }); };
   [['ctitle', 'titleColor'], ['cdiv', 'divColor'], ['cround', 'roundColor']].forEach(([id, k]) => { $(id).oninput = e => sendLay({ [k]: e.target.value }); });
+  const SPLIT = [['spA', 'splitA', '#1f6935'], ['spB', 'splitB', '#124623'], ['spG', 'splitGold', '#e6cf9c'], ['spT', 'splitTitle', '#f0dc8a']];
+  SPLIT.forEach(([id, k]) => { $(id).oninput = e => sendLay({ [k]: e.target.value }); });
+  $('spreset').onclick = () => { const d = {}; SPLIT.forEach(([id, k, v]) => { $(id).value = v; d[k] = null; }); send(d); };
   const GRAD = [['gcA', 'cardA', '#33a04c'], ['gcB', 'cardB', '#237636'], ['gtA', 'textA', '#ebe93e'], ['gtB', 'textB', '#fa8720']];
   GRAD.forEach(([id, k]) => { $(id).oninput = e => sendLay({ [k]: e.target.value }); });
   $('lstyle').onchange = e => send({ style: e.target.value });
@@ -302,6 +312,7 @@
     if (st.design) $('design').value = st.design;
     if (st.titleColor) $('ctitle').value = st.titleColor;
     [['gcA', 'cardA'], ['gcB', 'cardB'], ['gtA', 'textA'], ['gtB', 'textB']].forEach(([id, k]) => { if (st[k]) $(id).value = st[k]; });
+    [['spA', 'splitA'], ['spB', 'splitB'], ['spG', 'splitGold'], ['spT', 'splitTitle']].forEach(([id, k]) => { if (st[k]) $(id).value = st[k]; });
     $('lstyle').value = ['flat', 'mix'].includes(st.style) ? st.style : 'v2';
     $('blay').value = ['stack', 'sidegrid', 'grid', 'split', 'header', 'ivory', 'compact'].includes(st.layout) ? st.layout : 'side';
     $('bsmall').value = String(st.smallU) === '1' ? '1' : '2';

@@ -366,21 +366,34 @@ try { if (parent !== window && parent.__wpcRelay) window.EventSource = function 
   #nb .nb-gms:empty{display:none}
   #nb .nb-gms b.nb-won{color:var(--y)}
 
-  /* 1 · split */
-  #nb.split{display:flex;border-radius:22px;overflow:hidden;box-shadow:0 12px 34px rgba(0,0,0,.4)}
-  #nb.split .nb-info{background:var(--deep);padding:30px 34px;display:flex;flex-direction:column;justify-content:space-between;gap:20px}
-  #nb.split .nb-t{font-weight:800;font-size:27px;line-height:1.08;letter-spacing:.03em;color:var(--y)}
-  #nb.split .nb-dv{font-weight:800;font-size:24px;line-height:1.12;letter-spacing:.03em}
-  #nb.split .nb-dv b{color:var(--y);font-weight:800}
-  #nb.split .nb-pill{align-self:flex-start;font-size:17px;border:2px solid rgba(255,255,255,.4)}
-  #nb.split .nb-teams{background:linear-gradient(135deg,var(--g1),var(--g2));display:grid;grid-template-rows:1fr 1fr}
-  #nb.split .nb-row{display:flex;align-items:center;gap:22px;padding:0 0 0 34px;min-height:104px}
-  #nb.split .nb-row + .nb-row{border-top:2px solid rgba(255,255,255,.16)}
-  #nb.split .nb-nm{font-weight:800;font-size:34px;line-height:1.05;letter-spacing:.01em;flex:1;white-space:nowrap}
-  #nb.split .nb-sc{width:118px;align-self:stretch;display:flex;align-items:center;justify-content:center;background:#fff;color:var(--nk);font-size:72px}
-  #nb.split .nb-row + .nb-row .nb-sc{border-top:2px solid rgba(13,42,23,.15)}
-  #nb.split .nb-sc.nb-lo{background:#e3eee5;color:#4d6b55}
-
+  /* 1 · split ("deep & gold"): one green card a shade deeper than classic, gold/champagne hairlines and accents,
+     white names and scores. Colours come from the design page: splitA / splitB (card, light to dark), splitGold
+     (hairlines, serve dot, tag), splitTitle (tournament name). */
+  #nb.split{display:flex;border-radius:30px;overflow:hidden;
+      background:linear-gradient(135deg,var(--spA,#1f6935) 0%,var(--spM,#18572b) 55%,var(--spB,#124623) 100%);
+      box-shadow:0 14px 40px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.12)}
+  #nb.split::before{content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;
+      background:radial-gradient(120% 80% at 0% 0%,rgba(80,200,110,.14),rgba(0,0,0,0) 60%)}
+  #nb.split .nb-info{position:relative;padding:36px 40px;display:flex;flex-direction:column;justify-content:space-between;gap:22px}
+  #nb.split .nb-info::after{content:"";position:absolute;right:0;top:30px;bottom:30px;width:1.5px;
+      background:linear-gradient(180deg,transparent,var(--gold,#e6cf9c) 20%,var(--gold,#e6cf9c) 80%,transparent)}
+  #nb.split .nb-t{font-weight:800;font-size:25px;line-height:1.2;letter-spacing:.09em;color:var(--spT,#f0dc8a)}
+  #nb.split .nb-dv{font-weight:700;font-size:21px;line-height:1.3;letter-spacing:.1em;color:rgba(255,255,255,.9)}
+  #nb.split .nb-dv b{color:var(--gold,#e6cf9c);font-weight:800}
+  #nb.split .nb-pill{align-self:flex-start;font-size:14px;letter-spacing:.18em;padding:7px 11px 6px;color:rgba(255,255,255,.88);
+      border:1.5px solid rgba(255,255,255,.35)}
+  #nb.split .nb-pill.nb-hot{background:var(--gold,#e6cf9c) !important;border-color:var(--gold,#e6cf9c) !important}
+  #nb.split .nb-teams{position:relative;display:grid;grid-template-rows:1fr 1fr}
+  #nb.split .nb-row{position:relative;display:flex;align-items:center;gap:24px;padding:0 0 0 40px;min-height:108px}
+  #nb.split .nb-row + .nb-row::before{content:"";position:absolute;left:40px;right:0;top:0;height:1px;
+      background:linear-gradient(90deg,color-mix(in srgb,var(--gold,#e6cf9c) 40%,transparent),transparent)}
+  #nb.split .nb-nm{font-weight:800;font-size:34px;line-height:1.06;letter-spacing:.025em;flex:1;white-space:nowrap}
+  #nb.split .nb-dot{background:var(--gold,#e6cf9c);box-shadow:0 0 14px color-mix(in srgb,var(--gold,#e6cf9c) 60%,transparent)}
+  #nb.split .nb-gms{font-size:24px;letter-spacing:.02em}
+  #nb.split .nb-gms b.nb-won{color:var(--gold,#e6cf9c)}
+  #nb.split .nb-sc{min-width:150px;padding-right:40px;box-sizing:border-box;align-self:stretch;display:flex;align-items:center;justify-content:flex-end;
+      font-size:84px;color:#fff}
+  #nb.split .nb-sc.nb-lo{color:rgba(255,255,255,.5)}
   /* 2 · header bar */
   #nb.header{display:inline-block;min-width:1000px;border-radius:20px;overflow:hidden;box-shadow:0 12px 34px rgba(0,0,0,.4)}
   #nb.header .nb-bar{background:var(--deeper);display:flex;align-items:center;gap:22px;padding:16px 30px;font-weight:800;font-size:22px;letter-spacing:.06em;white-space:nowrap}
@@ -1078,6 +1091,12 @@ try { if (parent !== window && parent.__wpcRelay) window.EventSource = function 
     nb.className = lay + ' ' + (free ? 'pos-free' : 'pos-' + state.pos) + (visible ? ' on' : '');
     nb.style.left = free ? state.x + 'px' : ''; nb.style.top = free ? state.y + 'px' : '';
     nb.style.setProperty('--scale', state.scale);
+    // split colours from the design page
+    const hx = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : null;
+    const mixc = (a, b) => '#' + [1, 3, 5].map(i => Math.round((parseInt(a.substr(i, 2), 16) + parseInt(b.substr(i, 2), 16)) / 2).toString(16).padStart(2, '0')).join('');
+    const spA = hx(state.splitA) || '#1f6935', spB = hx(state.splitB) || '#124623';
+    nb.style.setProperty('--spA', spA); nb.style.setProperty('--spB', spB); nb.style.setProperty('--spM', mixc(spA, spB));
+    [['--gold', state.splitGold], ['--spT', state.splitTitle]].forEach(([k, v]) => hx(v) ? nb.style.setProperty(k, v) : nb.style.removeProperty(k));
     const tt = (Array.isArray(state.title) && state.title[0] ? state.title : ['World Pickleball', 'Championship 2026']).filter(Boolean);
     const short = 'WPC ' + ((tt.join(' ').match(/\b(19|20)\d\d\b/) || [''])[0]);
     const dv = esc(state.division || ''), rd = esc(state.round || '');
@@ -1283,7 +1302,7 @@ try { if (parent !== window && parent.__wpcRelay) window.EventSource = function 
     if (Array.isArray(p.teams)) p.teams.forEach((t, i) => { if (t && state.teams[i]) state.teams[i] = { ...state.teams[i], ...t }; });
     if (p.serving === 'A' || p.serving === 'a') p.serving = 0;
     if (p.serving === 'B' || p.serving === 'b') p.serving = 1;
-    for (const k of ['gridL', 'games', 'info', 'style', 'layout', 'smallU', 'titleEnd', 'leftLayout', 'leftFill', 'title', 'division', 'round', 'serving', 'server', 'pos', 'scale', 'x', 'y', 'titleSize', 'titleX', 'titleY', 'divSize', 'divX', 'divY', 'logoSize', 'titleColor', 'divColor', 'roundColor', 'radius', 'margin', 'cardA', 'cardB', 'textA', 'textB']) if (p[k] !== undefined) state[k] = p[k];
+    for (const k of ['splitA', 'splitB', 'splitGold', 'splitTitle', 'gridL', 'games', 'info', 'style', 'layout', 'smallU', 'titleEnd', 'leftLayout', 'leftFill', 'title', 'division', 'round', 'serving', 'server', 'pos', 'scale', 'x', 'y', 'titleSize', 'titleX', 'titleY', 'divSize', 'divX', 'divY', 'logoSize', 'titleColor', 'divColor', 'roundColor', 'radius', 'margin', 'cardA', 'cardB', 'textA', 'textB']) if (p[k] !== undefined) state[k] = p[k];
     if (p.visible === false) return hide();
     if (p.visible === true && !visible) return show();
     render();
