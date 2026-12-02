@@ -262,8 +262,9 @@
     if (method === 'GET' && path === '/info') {
       await ready;
       const k = encodeURIComponent(window.WPC_PASSWORD);
-      return reply(200, { ref: siteBase() + 'ref.html', scoreboard: siteBase() + 'scoreboard.html?k=' + k,
-        stinger: siteBase() + 'stinger.html?live&k=' + k });
+      // short addresses (no .html): GitHub Pages serves ref.html for /ref
+      return reply(200, { ref: siteBase() + 'ref', scoreboard: siteBase() + 'scoreboard?k=' + k,
+        stinger: siteBase() + 'stinger?live&k=' + k });
     }
     await online();
     if (path.startsWith('/api/')) {

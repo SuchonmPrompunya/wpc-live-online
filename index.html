@@ -1,2 +1,291 @@
-<!doctype html><meta charset="utf-8"><title>WPC Live</title>
-<meta http-equiv="refresh" content="0; url=names.html"><a href="names.html">WPC Live</a>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script src="wpc-cloud.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WPC Live · Names</title>
+<!-- The operator's page: who is playing, then the board and the stinger. Served by server.py. -->
+<style>
+  @font-face{font-family:"Archivo";font-weight:400 900;font-stretch:62% 125%;font-display:swap;
+             src:url(assets/fonts/archivo-latin.woff2) format("woff2")}
+  @font-face{font-family:"Inter Tight";font-weight:300 800;font-display:swap;
+             src:url(assets/fonts/intertight-latin.woff2) format("woff2")}
+  :root{
+    --bg:#0a2e16; --panel:#103d1f; --line:rgba(255,255,255,.14); --text:#f4f2ea; --muted:rgba(244,242,234,.62);
+    --green:#33a04c; --green2:#2c8e43; --champ:#e6cf9c; --ball:#ffc21f; --danger:#e0604f;
+    --field:#0c3419; --radius:14px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 "Inter Tight",system-ui,sans-serif}
+  body{min-height:100vh;background:radial-gradient(1200px 600px at 80% -10%,#1b5a2c 0,transparent 60%),var(--bg)}
+  main{max-width:1080px;margin:0 auto;padding:28px 16px 64px}
+  header{display:flex;align-items:center;gap:16px;margin-bottom:24px}
+  header img{height:44px}
+  h1{font:800 26px/1 "Archivo",sans-serif;letter-spacing:.06em;text-transform:uppercase;margin:0}
+  h1 small{display:block;font:600 12px/1.6 "Inter Tight";letter-spacing:.2em;color:var(--champ);margin-top:4px}
+  .status{margin-left:auto;display:flex;align-items:center;gap:10px;padding:8px 14px;border:1px solid var(--line);
+          border-radius:999px;font-weight:600;font-size:14px;white-space:nowrap}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--muted)}
+  .status.live .dot{background:var(--ball);box-shadow:0 0 10px var(--ball)}
+  .grid{display:grid;grid-template-columns:1.25fr 1fr;gap:20px}
+  @media (max-width:860px){.grid{grid-template-columns:1fr}}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:20px}
+  h2{font:800 13px/1 "Archivo";letter-spacing:.2em;text-transform:uppercase;color:var(--champ);margin:0 0 16px}
+  label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:0 0 6px}
+  input,select{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--field);
+               color:var(--text);font:600 16px "Inter Tight";outline:none}
+  input:focus,select:focus{border-color:var(--green);box-shadow:0 0 0 3px rgba(51,160,76,.25)}
+  input::placeholder{color:rgba(244,242,234,.3);font-weight:500}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px}
+  .row4{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:6px}
+  @media (max-width:560px){.row4{grid-template-columns:1fr 1fr}}
+  .teams{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:18px 0 6px}
+  @media (max-width:560px){.teams{grid-template-columns:1fr}}
+  .team{border:1px solid var(--line);border-radius:12px;padding:14px}
+  .team h3{margin:0 0 12px;font:800 15px "Archivo";letter-spacing:.08em;text-transform:uppercase;display:flex;align-items:center;gap:8px}
+  .team h3 span{width:10px;height:10px;border-radius:50%;background:var(--champ)}
+  .team input+input{margin-top:10px}
+  .hint{font-size:13px;color:var(--muted);margin:8px 0 0}
+  .actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+  button{appearance:none;border:1px solid var(--line);background:transparent;color:var(--text);padding:12px 18px;
+         border-radius:10px;font:700 15px "Inter Tight";cursor:pointer;transition:background .15s,border-color .15s}
+  button:hover{border-color:rgba(255,255,255,.35)}
+  button.primary{background:var(--green2);border-color:var(--green2)}
+  button.primary:hover{background:var(--green)}
+  button.warn{color:#ffd2cb;border-color:rgba(224,96,79,.5)}
+  button:disabled{opacity:.45;cursor:default}
+  .score{display:grid;grid-template-columns:1fr auto;gap:8px 16px;align-items:center;font-size:18px;font-weight:700}
+  .score .pts{font:800 34px/1 "Archivo";font-variant-numeric:tabular-nums;text-align:right;min-width:56px}
+  .score .srv{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--ball);margin-left:8px;
+              vertical-align:middle;visibility:hidden}
+  .score .srv.on{visibility:visible}
+  .games{grid-column:1/-1;font-size:13px;color:var(--muted);font-weight:600}
+  .preview{position:relative;width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;margin-top:14px;
+           background:repeating-conic-gradient(#173f22 0 25%,#123419 0 50%) 0 0/24px 24px;border:1px solid var(--line)}
+  .preview iframe{position:absolute;left:0;top:0;width:1920px;height:1080px;border:0;transform-origin:0 0}
+  .switch{display:flex;align-items:center;gap:10px;margin-top:14px;font-weight:600;font-size:14px;cursor:pointer}
+  .switch input{width:auto;accent-color:var(--green)}
+  .links{display:grid;gap:12px}
+  .link label{margin-bottom:4px}
+  .link div{display:flex;gap:8px}
+  .link input{font:500 13px ui-monospace,Consolas,monospace;padding:9px 10px}
+  .link button{padding:8px 12px;font-size:13px;white-space:nowrap}
+  .side{display:grid;gap:20px;align-content:start}
+  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);opacity:0;background:#f4f2ea;
+         color:#0d2a17;padding:10px 18px;border-radius:999px;font-weight:700;transition:.25s;pointer-events:none}
+  .toast.show{opacity:1;transform:translateX(-50%)}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="assets/logo-white.png" alt="">
+    <h1>WPC Live<small>Names &amp; match</small></h1>
+    <div class="status" id="status"><span class="dot"></span><span id="statusText">Connecting…</span></div>
+  </header>
+
+  <div class="grid">
+    <section>
+      <h2>Match</h2>
+      <div class="row">
+        <div><label for="division">Division</label><input id="division" placeholder="Women's Doubles Open"></div>
+        <div><label for="round">Round</label><input id="round" placeholder="Semifinals"></div>
+      </div>
+      <div class="row">
+        <div><label for="best_of">Best of</label>
+          <select id="best_of"><option value="1">1 game</option><option value="3">3 games</option><option value="5">5 games</option></select></div>
+        <div><label for="play_to">Play to</label>
+          <select id="play_to"><option>7</option><option>9</option><option selected>11</option><option>15</option><option>21</option></select></div>
+      </div>
+
+      <div class="teams">
+        <div class="team">
+          <h3><span></span>Team A</h3>
+          <input id="a1" placeholder="Player 1" autocomplete="off">
+          <input id="a2" placeholder="Player 2 (empty for singles)" autocomplete="off">
+        </div>
+        <div class="team">
+          <h3><span></span>Team B</h3>
+          <input id="b1" placeholder="Player 1" autocomplete="off">
+          <input id="b2" placeholder="Player 2 (empty for singles)" autocomplete="off">
+        </div>
+      </div>
+      <label class="switch"><input type="checkbox" id="switch_ends"> Switch ends in the deciding game when a team reaches half the target (6 in a game to 11)</label>
+      <p class="hint">The board shows each team as “Player 1 / Player 2”. Team A is the top line.</p>
+
+      <div class="actions">
+        <button class="primary" id="newMatch">Start new match</button>
+        <button id="saveNames">Save names (keep the score)</button>
+      </div>
+    </section>
+
+    <div class="side">
+      <section>
+        <h2>On air</h2>
+        <div class="score">
+          <div><span id="nameA">Team A</span><span class="srv" id="srvA"></span></div><div class="pts" id="ptsA">0</div>
+          <div><span id="nameB">Team B</span><span class="srv" id="srvB"></span></div><div class="pts" id="ptsB">0</div>
+          <div class="games" id="games">Not started: the referee starts it on the phone.</div>
+        </div>
+        <div class="preview" id="preview"><iframe src="scoreboard.html" title="Scoreboard preview" tabindex="-1"></iframe></div>
+        <div class="actions">
+          <button id="toggleBoard">Hide scoreboard</button>
+          <button class="primary" id="stinger">Play stinger</button>
+        </div>
+        <label class="switch"><input type="checkbox" id="stinger_on_game"> Play the stinger when a game ends</label>
+      </section>
+
+      <section>
+        <h2>Open these</h2>
+        <div class="links">
+          <div class="link"><label>Referee (on a phone<span class="local-only"> on the same network</span>)</label>
+            <div><input id="refUrl" readonly><button data-copy="refUrl">Copy</button><button id="openRef">Open</button></div></div>
+          <div class="link"><label>OBS Browser Source · scoreboard (1920×1080)</label>
+            <div><input id="boardUrl" readonly><button data-copy="boardUrl">Copy</button></div></div>
+          <div class="link"><label>OBS Browser Source · stinger (1920×1080, on top)</label>
+            <div><input id="stingerUrl" readonly><button data-copy="stingerUrl">Copy</button></div></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  let current = null;   // the last /setup
+  let editing = false;  // the operator is typing: don't overwrite the form
+
+  function toast(text) {
+    const t = $('toast');
+    t.textContent = text;
+    t.classList.add('show');
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+
+  async function post(path, body) {
+    const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+    return r.json();
+  }
+
+  function form() {
+    return {
+      division: $('division').value.trim(),
+      round: $('round').value.trim(),
+      team1: [$('a1').value.trim(), $('a2').value.trim()],
+      team2: [$('b1').value.trim(), $('b2').value.trim()],
+      best_of: +$('best_of').value, play_to: +$('play_to').value,
+    };
+  }
+
+  function fill(s) {
+    $('division').value = s.division; $('round').value = s.round;
+    $('a1').value = s.team1[0] || ''; $('a2').value = s.team1[1] || '';
+    $('b1').value = s.team2[0] || ''; $('b2').value = s.team2[1] || '';
+    $('best_of').value = s.best_of; $('play_to').value = s.play_to;
+  }
+
+  const teamName = (t, fallback) => t.filter(Boolean).join(' / ') || fallback;
+
+  function show(s) {
+    const first = !current;
+    current = s;
+    if (first || !editing) fill(s);
+    $('stinger_on_game').checked = s.stinger_on_game;
+    $('switch_ends').checked = s.switch_ends;
+    $('nameA').textContent = teamName(s.team1, 'Team A');
+    $('nameB').textContent = teamName(s.team2, 'Team B');
+    $('ptsA').textContent = s.score[0]; $('ptsB').textContent = s.score[1];
+    const live = s.status === 'IN_PROGRESS';
+    $('status').classList.toggle('live', live);
+    $('statusText').textContent = `Match ${s.match_id} · ` +
+      (live ? 'live' : s.status === 'FINISHED' ? 'finished' : 'waiting for the referee');
+    const games = s.games.map((g) => g.join('–')).join(',  ');
+    $('games').textContent = s.status === 'NOT_STARTED' ? 'Not started: the referee starts it on the phone.'
+      : (games ? `Games: ${games}` : 'Game 1') + (s.status === 'FINISHED' ? ' · match over' : '');
+    $('toggleBoard').textContent = s.visible ? 'Hide scoreboard' : 'Show scoreboard';
+  }
+
+  // serving dot from the board's own state
+  async function refresh() {
+    try {
+      const [setup, board] = await Promise.all([
+        fetch('/setup').then((r) => r.json()),
+        fetch('/state').then((r) => r.json()),
+      ]);
+      show(setup);
+      const started = setup.status !== 'NOT_STARTED';
+      $('srvA').classList.toggle('on', started && board.serving === 0);
+      $('srvB').classList.toggle('on', started && board.serving === 1);
+    } catch {
+      $('status').classList.remove('live');
+      $('statusText').textContent = window.WPC_CLOUD ? 'offline: check the internet' : 'server.py is not running';
+    }
+  }
+
+  document.querySelectorAll('main input, main select').forEach((el) => {
+    if (el.id === 'stinger_on_game' || el.id === 'switch_ends' || el.readOnly) return;
+    el.addEventListener('focus', () => { editing = true; });
+    el.addEventListener('input', () => { editing = true; });
+  });
+
+  $('saveNames').onclick = async () => {
+    await post('/setup', form());
+    editing = false;
+    toast('Names saved: the board shows them now');
+    refresh();
+  };
+
+  $('newMatch').onclick = async () => {
+    if (current && current.status === 'IN_PROGRESS' &&
+        !confirm(`Match ${current.match_id} is still being scored. Start a new match and clear its score?`)) return;
+    const f = form();
+    if (!f.team1[0] || !f.team2[0]) { toast('Enter at least one player for each team'); return; }
+    await post('/setup', { ...f, new_match: true });
+    editing = false;
+    toast('New match ready: the referee picks it up on the phone');
+    refresh();
+  };
+
+  $('toggleBoard').onclick = async () => {
+    await post('/board', { visible: !current.visible });
+    refresh();
+  };
+
+  $('stinger').onclick = async () => {
+    const r = await post('/stinger', {});
+    toast(r.watching ? 'Stinger playing' : 'Sent, but no stinger page is open (add it to OBS)');
+  };
+
+  $('stinger_on_game').onchange = (e) => post('/setup', { stinger_on_game: e.target.checked });
+  $('switch_ends').onchange = (e) => post('/setup', { switch_ends: e.target.checked });
+
+  document.querySelectorAll('[data-copy]').forEach((b) => {
+    b.onclick = async () => {
+      const input = $(b.dataset.copy);
+      try { await navigator.clipboard.writeText(input.value); } catch { input.select(); document.execCommand('copy'); }
+      toast('Copied');
+    };
+  });
+  $('openRef').onclick = () => window.open($('refUrl').value, '_blank');
+
+  // the board preview: the 1920x1080 page scaled down to the box
+  const fit = () => {
+    const box = $('preview');
+    box.querySelector('iframe').style.transform = `scale(${box.clientWidth / 1920})`;
+  };
+  addEventListener('resize', fit);
+  fit();
+
+  fetch('/info').then((r) => r.json()).then((i) => {
+    $('refUrl').value = i.ref; $('boardUrl').value = i.scoreboard; $('stingerUrl').value = i.stinger;
+  });
+  refresh();
+  setInterval(refresh, 1500);
+  if (window.WPC_CLOUD) document.querySelectorAll('.local-only').forEach((e) => e.remove());
+</script>
+</body>
+</html>
