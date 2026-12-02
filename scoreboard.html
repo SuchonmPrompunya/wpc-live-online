@@ -1,0 +1,1222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<script>/* inside index.html, which relays live updates to this page: don't open extra server connections (Chrome allows only 6) */
+try { if (parent !== window && parent.__wpcRelay) window.EventSource = function () { return { close() {} }; }; } catch (e) {}
+</script>
+<meta charset="utf-8">
+<script src="wpc-cloud.js"></script>
+<title>WPC Hong Kong Scoreboard</title>
+<!--
+  WPC Scoreboard — OBS Browser Source (1920 x 1080, transparent)
+  Run server.py, then use http://<host>:8080/index.html in OBS.
+
+  URL params: pos=bl|br|tl|tr  x=  y=  scale=1  motion=0  hidden=1  live=0
+              a=Name / Name  b=Name / Name  sa=0  sb=0  serve=a|b  div=Open Doubles  round=Finals
+
+  Update payload (any subset), POST to /state or window.WPC.update(obj):
+    { teams:[{name,score,tag},{name,score,tag}], serving:0|1, server:1|2,
+      division, round, pos, x, y, scale, visible:true|false }   (x/y null = back to corner)
+
+  Layout system (all in px, see LAYOUT below):
+    one left text line at 32 · green frame 10 around the card · outer corners 28 · card corners 18
+    every slant uses the same angle (0.6) and the same rounded in/out curve (22)
+-->
+<style>
+  @font-face{font-family:"Archivo";font-style:normal;font-weight:400 900;font-stretch:62% 125%;font-display:block;
+             src:url(assets/fonts/archivo-latin.woff2) format("woff2")}
+
+  @font-face{font-family:"Inter Tight";font-style:normal;font-weight:300 800;font-display:block;
+             src:url(assets/fonts/intertight-latin.woff2) format("woff2")}
+
+  :root{
+    --ink:#0d2a17;
+    --rule:rgba(13,42,23,.16);
+    --yellow:#ffd447;
+    --ball-a:#ffd84a;
+    --ball-b:#f3a10f;
+    --idle:#c9cbc7;
+    --scale:1;
+    --e:cubic-bezier(.22,1,.36,1);
+    --wipe:cubic-bezier(.65,0,.35,1);
+  }
+  html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:hidden}
+  body{font-family:"Archivo",system-ui,sans-serif;font-stretch:104%;color:var(--ink);-webkit-font-smoothing:antialiased}
+  #stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0}
+
+  .board{position:absolute;transform:scale(var(--scale))}
+  .pos-bl{left:72px;bottom:72px;transform-origin:bottom left}
+  .pos-br{right:72px;bottom:72px;transform-origin:bottom right}
+  .pos-tl{left:72px;top:64px;transform-origin:top left}
+  .pos-tr{right:72px;top:64px;transform-origin:top right}
+  .pos-free{transform-origin:0 0}
+  .board > *{position:absolute}
+
+  /* ---- green sheet (front) + darker strip (back), drawn in JS ---- */
+  .sheet{left:0;top:0;overflow:visible;pointer-events:none;
+         clip-path:inset(0 100% 0 0);transition:clip-path .35s var(--wipe) .15s}
+  /* shown: the clip sits well outside the board, so the soft shadow fades out by itself (a tight clip cut it
+     off in a hard rectangle, seen as a square box around the rounded corners) */
+  .in .sheet{clip-path:inset(-48px);transition:clip-path .8s var(--wipe)}
+  .glint{transform:translateX(-200px)}
+  .glint.go{animation:glint 1.1s var(--wipe)}
+  @keyframes glint{to{transform:translateX(1100px)}}
+
+  .fade{opacity:0;transform:translateY(6px);transition:opacity .2s,transform .2s}
+  .in .fade{opacity:1;transform:none;transition:opacity .5s var(--e) var(--d),transform .7s var(--e) var(--d)}
+
+  /* ---- logo ---- */
+  .logo{height:94px;display:block}
+
+  /* ---- names card ---- */
+  .card{border-radius:18px;overflow:hidden;
+        background:linear-gradient(120deg,rgba(255,255,255,0) 32%,rgba(255,255,255,.6) 42%,rgba(255,255,255,0) 52%),linear-gradient(180deg,#f5f5f2,#ebebe7);
+        opacity:0;transform:translateY(8px);transition:opacity .3s,transform .3s}
+  .in .card{opacity:1;transform:none;transition:opacity .5s var(--e) .25s,transform .7s var(--e) .25s}
+  .row{position:absolute;left:0;right:0;display:flex;align-items:center;padding:0 22px}
+  .divider{position:absolute;left:22px;right:22px;height:1px;background:var(--rule)}
+  .name{flex:none;white-space:nowrap;font-weight:800;font-size:42px;line-height:1.02;text-transform:uppercase;letter-spacing:.035em;font-stretch:100%}
+  .tag{flex:none;margin-left:16px;font-weight:800;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--ball-b);opacity:0;transition:opacity .4s}
+  .tag.show{opacity:1}
+  /* serve indicator: stacked dots between the names and the score */
+  .srv{margin-left:auto;padding-left:32px;display:flex;flex-direction:column;gap:6px;flex:none}
+  .srv i{width:18px;height:18px;border-radius:50%;background:var(--idle);opacity:0;transform:scale(.4);transition:opacity .35s var(--e),transform .45s var(--e),background .35s,box-shadow .35s}
+  .serving .srv i{opacity:1;transform:none}
+  .serving .srv i:nth-child(2){transition-delay:.05s}
+  .srv i.on{background:radial-gradient(circle at 38% 32%,#fff6c4 0,var(--ball-a) 30%,var(--ball-b) 100%);box-shadow:0 0 8px rgba(243,161,15,.45)}
+  .score{position:relative;flex:none;width:80px;height:90px;margin-left:26px;overflow:hidden}
+  /* earlier games of the match, one small column each, before the serve dots. A new column grows from zero
+     width on the same curve and time as the board widening, so nothing beside it jumps. */
+  .gms{margin-left:auto;display:flex;flex:none;padding-right:0;transition:padding-right .65s var(--wipe)}
+  .gms.has{padding-right:22px}
+  .gms+.srv{margin-left:0}
+  .gms b{box-sizing:border-box;width:68px;padding-left:10px;overflow:hidden;white-space:nowrap;text-align:center;
+         font:800 40px/1 "Inter Tight",sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.01em;
+         color:rgba(255,255,255,.38);transition:color .5s var(--e)}
+  .gms b.won{color:rgba(230,207,156,.92)}
+  .gms b.new{animation:gIn .65s var(--wipe) both}
+  @keyframes gIn{0%{width:0;padding-left:0;opacity:0;transform:translateY(8px)}45%{opacity:0;transform:translateY(8px)}}
+  /* tags (GAME POINT...) open their own space on the board's curve, then fade in; closing fades first */
+  .tag{width:0;margin-left:0 !important;overflow:hidden;white-space:nowrap;
+       transition:width .65s var(--wipe),margin-left .65s var(--wipe),opacity .22s}
+  .tag.show{margin-left:16px !important;transition:width .65s var(--wipe),margin-left .65s var(--wipe),opacity .45s var(--e) .25s}
+  /* the team it's about: a champagne bar beside its names */
+  .row::before{content:"";position:absolute;left:4px;top:24%;bottom:24%;width:4px;border-radius:2px;background:#e6cf9c;
+               transform:scaleY(0);transition:transform .5s var(--wipe)}
+  .in .row.flag::before{transform:none;transition:transform .65s var(--wipe) .1s}
+  /* WINNER opens under the winning team's names; that row takes more of the card's height and the other row
+     gives it up, its names and score a touch smaller and dimmer. All on the board's .65 s curve. */
+  .name .wl{display:block;font:800 19px/1 "Archivo",sans-serif;font-stretch:78%;letter-spacing:.22em;color:#e6cf9c;
+            max-height:0;max-width:0;margin-top:0;opacity:0;overflow:hidden;white-space:nowrap;
+            transition:max-height .65s var(--wipe),max-width .65s var(--wipe),margin-top .65s var(--wipe),opacity .25s}
+  /* hidden, it takes no room at all (short names stay short); shown, it opens to its width */
+  .row.won .name .wl{max-height:24px;max-width:240px;margin-top:9px;opacity:1;
+            transition:max-height .65s var(--wipe),max-width .65s var(--wipe),margin-top .65s var(--wipe),opacity .45s var(--e) .3s}
+  .in .name.fade{transition:opacity .5s var(--e) var(--d),transform .7s var(--e) var(--d),color .6s var(--e),font-size .65s var(--wipe)}
+  .row.lost .name{color:rgba(255,255,255,.42)}
+  .row.squeezed .name{font-size:34px !important}
+  .row.squeezed .num{font-size:66px !important}
+  /* the tag slot under the division, always there. Quiet (outlined) it says what the match is: TO 21, GAME 2 OF 3,
+     FINAL. One point from a game or the match it lights up in the meteor colours. On a change the old text fades
+     out, the slot glides to the new width while the colour cross-fades, and the new text fades up. */
+  .meta .mp{display:block;position:relative;box-sizing:border-box;font-family:"Archivo",sans-serif !important;font-weight:800;
+            font-size:calc(var(--divSize,35px) * .513);font-stretch:78%;letter-spacing:.2em;line-height:1;text-transform:uppercase;white-space:nowrap;
+            color:rgba(255,255,255,.86);border-radius:.28em;padding:0 .55em;max-height:0;margin-top:-.22em;opacity:0;overflow:hidden;
+            box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.5);
+            transition:max-height .65s var(--wipe),padding .65s var(--wipe),margin-top .65s var(--wipe),opacity .25s,
+                       width .55s var(--wipe),color .45s var(--e),box-shadow .45s var(--e)}
+  .meta .mp::before{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--meteor) no-repeat;
+            background-size:var(--bw,100%) 100%;background-position:var(--bx,0) 0;opacity:0;transition:opacity .45s var(--e)}
+  .meta .mp .mt{position:relative;display:inline-block;margin-right:-.2em;will-change:opacity,transform;
+            transition:opacity .3s var(--e) .12s,transform .45s var(--e) .12s}
+  .meta .mp.show{max-height:1.8em;padding:.33em .55em;margin-top:.33em;opacity:1;
+            transition:max-height .65s var(--wipe),padding .65s var(--wipe),margin-top .65s var(--wipe),opacity .45s var(--e) .3s,
+                       width .55s var(--wipe),color .45s var(--e),box-shadow .45s var(--e)}
+  .meta .mp.mid{position:absolute;left:0;margin-top:0 !important}
+  .meta .mp.show.free{transition:max-height .65s var(--wipe),padding .65s var(--wipe),opacity .45s var(--e) .3s,
+                       width .55s var(--wipe),color .45s var(--e),box-shadow .45s var(--e)}
+  .meta .mp.hot{color:#0d2a17;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,0)}
+  .meta .mp.hot::before{opacity:1}
+  .meta .mp.swap .mt{opacity:0;transform:translateY(5px);transition:opacity .2s var(--e),transform .2s var(--e)}
+  .in .title.fade{transition:opacity .5s var(--e) var(--d),transform .7s var(--e) var(--d),font-size .65s var(--wipe)}
+  /* text that changes while on air (round, division) dips out and back in */
+  #round,#division{transition:opacity .25s var(--e)}
+  #round.swap,#division.swap{opacity:0}
+  /* the trailing score dims by colour, so the score roll's keyframes never fight it */
+  .num{transition:color .5s var(--e),font-size .65s var(--wipe)}
+  .num{position:absolute;inset:0;display:flex;align-items:center;justify-content:flex-end;
+       font-weight:900;font-size:84px;font-stretch:100%;font-variant-numeric:tabular-nums;line-height:1;letter-spacing:-.01em}
+  .num.out{animation:nOut .38s var(--e) forwards}
+  .num.enter{animation:nIn .65s var(--e) .1s both}
+  @keyframes nOut{to{opacity:0;transform:translateY(calc(var(--dir,-1) * 45%))}}
+  @keyframes nIn{from{opacity:0;transform:translateY(calc(var(--dir,-1) * -45%))}to{opacity:1;transform:none}}
+
+  /* ---- text on the green ---- */
+  .title{font-weight:900;font-size:27px;line-height:1.02;letter-spacing:.02em;text-transform:uppercase;white-space:nowrap;color:#fff}
+  .meta{display:flex;flex-direction:row;align-items:center;gap:16px;text-transform:uppercase;white-space:nowrap;line-height:1}
+  .meta #division{font-weight:700;font-size:20px;letter-spacing:.16em !important;color:rgba(255,255,255,.88) !important;letter-spacing:.04em;color:#fff}
+  .meta #round{font-weight:800;font-size:20px;letter-spacing:.16em !important;color:#e6cf9c !important;letter-spacing:.03em;color:var(--yellow)}
+  .name .sl{color:rgba(13,42,23,.35);font-weight:400}
+  /* names sit straight on the green (no white card) */
+  .card{background:none !important;color:#fff}
+  .divider{background:rgba(255,255,255,.28) !important}
+  .name .sl{color:rgba(255,255,255,.45) !important}
+  .srv i{background:rgba(255,255,255,.3)}
+  .srv i.on{background:radial-gradient(circle at 38% 32%,#fff6c4 0,var(--ball-a) 30%,var(--ball-b) 100%)}
+  .inforule{height:1px;background:rgba(255,255,255,.28);display:block}
+  .mdot{width:18px;height:1px;background:rgba(230,207,156,.7);flex:none}
+  /* ---- refined type + details ---- */
+  .name{font-family:"Inter Tight",sans-serif !important;font-weight:800 !important;font-size:40px !important;letter-spacing:.04em !important;line-height:1.08 !important}
+  .num{font-family:"Inter Tight",sans-serif;font-weight:800 !important;font-size:78px !important;letter-spacing:-.02em !important}
+  .row:not(.lead) .num{color:rgba(255,255,255,.55)}
+  /* the leading team's score bright, the other dimmed: a number that stays fades in step with the roll (.55 s);
+     a number rolling out keeps the brightness it had (set inline, see setScore), one rolling in brings the new one */
+  .score .num{transition:color .55s cubic-bezier(.65,0,.35,1),font-size .65s var(--wipe)}
+  .score .num.gone{animation:none !important}
+  .title{font-family:"Inter Tight",sans-serif !important;font-weight:800 !important;font-size:var(--titleSize,32px) !important;letter-spacing:.06em !important;line-height:1.12 !important}
+  .meta,.meta *{font-family:"Inter Tight",sans-serif !important}
+  .meta #division,.meta #round{font-size:var(--divSize,22px) !important;letter-spacing:.2em !important;font-weight:600 !important}
+  .meta #round{font-weight:700 !important}
+  .divider{background:linear-gradient(90deg,rgba(255,255,255,0),rgba(255,255,255,.3) 12%,rgba(255,255,255,.3) 88%,rgba(255,255,255,0)) !important}
+  .srv{gap:8px !important}
+  .srv i{width:10px !important;height:10px !important;background:transparent !important;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.45) !important}
+  .srv i.on{background:#f2e3bb !important;box-shadow:0 0 10px rgba(242,227,187,.55) !important}
+  /* ?snap=1 : no entrance animation (stills / PNG export) */
+  .snap *,.snap{transition:none !important;animation:none !important}
+  /* light division tab */
+  .meta #division{color:#0d2a17 !important}
+  .meta #round{color:#2a8a40 !important}
+  .mdot{background:rgba(13,42,23,.35) !important}
+  /* division inside the card */
+  .meta #division{color:#fff !important}
+  .meta #round{color:#e6cf9c !important}
+  .mdot{background:rgba(230,207,156,.7) !important}
+  /* division under the logo: condensed face, so the line stays compact */
+  .meta #division,.meta #round{font-family:"Archivo",sans-serif !important;font-stretch:72% !important;
+      font-size:calc(var(--divSize,22px) * 1.25 * var(--fit,1)) !important;letter-spacing:.06em !important;font-weight:700 !important}
+  .meta #round{font-weight:800 !important}
+  .mdot{width:14px !important;height:1px !important}
+  /* rows layout: division on top, title along the bottom, both one line */
+  .title{white-space:nowrap !important}
+  .meta{flex-direction:column !important;align-items:flex-start !important;gap:4px !important}
+  .meta .mdot{display:none !important}
+  #round{display:flex !important;align-items:center;gap:.4em}
+  #round .dlast{color:#fff}
+  #round .rdot{width:.22em;height:.22em;border-radius:50%;background:rgba(230,207,156,.75);display:block}
+  /* tournament name: pale lime, taken from the meteor in the WPC mark */
+  .title{color:var(--titleColor,#d8efb0) !important}
+  /* NO-LOGO version: tournament name takes the logo's place (two lines, left column) */
+  #logo{display:none !important}
+  .title{white-space:nowrap !important;line-height:1.08 !important;translate:var(--titleX,0px) var(--titleY,0px)}
+  .meta #division,.meta #round{font-size:calc(var(--divSize,22px) * 1.25) !important}
+  .meta{translate:var(--divX,0px) var(--divY,0px)}
+  .meta #division,#round .dlast{color:var(--divColor,#fff) !important}
+  #round{color:var(--roundColor,#e6cf9c) !important}
+  /* ---- WPC meteor: the logo's yellow-to-orange, sampled from logo-color.png, on everything that isn't white ---- */
+  /* one gradient across the whole board: each coloured text shows the slice of it where it sits (set in draw()) */
+  :root{--meteor:linear-gradient(90deg,#ebe93e 0%,#f2d234 42%,#f6a528 80%,#fa8720 100%);
+        --meteorV:linear-gradient(180deg,#ebe93e 0%,#f2d234 40%,#f6a528 78%,#fa8720 100%)}
+  .title,#round .rt,.name .wl,.gms b.won{background-image:var(--meteor);background-repeat:no-repeat;-webkit-background-clip:text;background-clip:text;
+        -webkit-text-fill-color:transparent;color:transparent}
+  .title{display:inline-block}
+
+  /* the indicators (team bar, serve dot) are windows onto the same board-wide gradient */
+  .row::before{background:var(--meteor) no-repeat;background-size:var(--mw,100%) 100%;background-position:var(--mx,0) 0}
+  .srv i.on{background:var(--meteor) no-repeat !important;background-size:var(--mw,100%) 100% !important;
+            background-position:var(--mx,0) 0 !important;box-shadow:0 0 10px rgba(246,165,40,.5) !important}
+  #sepDot,#tabAccent{fill:#f2d234}
+  /* same right edge: layout() gives each line of the left column (tournament name x2, division, round) a little
+     letter spacing (--lt) or size (--lf), so the lines end together instead of stepping into a diagonal */
+  .title .tl{display:block;width:max-content;font-size:calc(1em * var(--lf,1));letter-spacing:calc(.06em + var(--lt,0em))}
+  .meta #division,.meta #round{font-size:calc(var(--divSize,22px) * 1.25 * var(--lf,1)) !important;letter-spacing:calc(.06em + var(--lt,0em)) !important}
+  /* division + round set like the tournament name above them (same face, weight, spacing, line height), so the
+     left side reads as one block of four lines; the design page's division size slider sets their size
+     (divSize 35 = the title's 32) */
+  .meta #division,.meta #round{font-family:"Inter Tight",sans-serif !important;font-stretch:100% !important;font-weight:800 !important;
+      font-size:calc(var(--divSize,35px) * .9 * var(--lf,1)) !important;line-height:1.08 !important}
+  .meta{gap:0 !important}
+  /* ---- "flat" style (look key style:'flat', or ?style=flat): one flat yellow instead of the meteor gradient,
+     a solid yellow separator, a flat yellow tag with dark green text; the round reads white ---- */
+  /* one serve dot: the serving team's. No second dot for server 1 / 2 */
+  .srv i:nth-child(2){display:none !important}
+  .board.flat{--flatY:#f2df5a}
+  .board.flat.mix{--flatY:#eee44c}                 /* mix: halfway between v2's light yellow (#ebe93e) and the sketch's (#f2df5a) */
+  .board.flat.mix .row::before{display:none}   /* mix: no team bar; the solid yellow separator is the one yellow line */
+  .board.flat .title,.board.flat .name .wl,.board.flat .gms b.won{background-image:none !important;color:var(--flatY) !important;-webkit-text-fill-color:var(--flatY) !important}
+  .board.flat #round .rt{background-image:none !important;color:#fff !important;-webkit-text-fill-color:#fff !important}
+  .board.flat #round .rdot{background:var(--flatY)}
+  .board.flat .meta .mp::before{background:var(--flatY)}
+  .board.flat .meta .mp.hot{color:#1f4d14}
+  .board.flat #sep{stroke:var(--flatY);stroke-width:2;opacity:.8}
+  .board.flat .row::before{background:var(--flatY)}
+  .board.flat .srv i.on{background:var(--flatY) !important;box-shadow:none !important}
+  /* plain green, light (left) to dark (right): no top glow, bottom shade or darkening behind the scores */
+  .board.flat #fxLight,.board.flat:not(.mix) #fxShade,.board.flat:not(.mix) #scoreBlock{display:none}
+  /* "mix" (style:'mix'): the sketch style (flat yellow, plain green, solid separator) plus v2's black: the shade
+     along the bottom and the darkening behind the scores */
+  /* ---- "stack" layout (look key layout:'stack', or ?layout=stack): the magazine version from look.html.
+     Tournament name on top, the two teams, the division at the bottom, all on an 8px grid (U): 4U margins,
+     3U between blocks, columns names | serve dot | score. Only one of the two boards is ever on screen. ---- */
+  #sk{position:absolute;transform:scale(var(--scale));--U:8px;--skY:#eee44c;
+      display:inline-grid;grid-template-columns:var(--skCol,auto) var(--U) calc(13*var(--U));grid-template-rows:repeat(4,auto);column-gap:calc(3*var(--U));
+      row-gap:calc(3*var(--U));align-items:center;padding:calc(4*var(--U));border-radius:var(--skR,37px);overflow:hidden;
+      font-family:"Inter Tight",sans-serif;color:#fff;background:linear-gradient(135deg,var(--skA,#33a04c) 0%,var(--skM,#2b8b41) 50%,var(--skB,#237636) 100%);
+      box-shadow:0 10px 30px rgba(0,0,0,.35);opacity:0;translate:0 14px;visibility:hidden;
+      transition:opacity .45s var(--e),translate .6s var(--e),visibility 0s .6s}
+  #sk::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,rgba(0,0,0,0) 60%,rgba(0,0,0,.14) 100%)}
+  #sk.on{opacity:1;translate:0 0;visibility:visible;transition:opacity .45s var(--e),translate .6s var(--e)}
+  body.stack #board{display:none}
+  #sk > *{position:relative;z-index:1}
+  #sk .sk-head,#sk .sk-foot{grid-column:1 / -1;white-space:nowrap;text-transform:uppercase;line-height:1;text-box:trim-both cap alphabetic;
+                            contain:inline-size}   /* never widens the columns */
+  /* title and division are tracked (fitSmall) so they run exactly from the left margin to the names column's right edge */
+  #sk .sk-fit{display:inline-block;text-box:trim-both cap alphabetic}
+  #sk{--cap:.72754}
+  /* every text block's capitals fill whole grid units: small text 2U, names 3U (2U between their lines), scores 8U */
+  #sk .sk-head{font-weight:800;font-size:calc(var(--sm,2)*var(--U)/var(--cap));letter-spacing:.18em;color:var(--skY)}
+  #sk .sk-foot{font-weight:700;font-size:calc(var(--sm,2)*var(--U)/var(--cap));letter-spacing:.22em;color:rgba(255,255,255,.82)}
+  #sk .sk-dot{display:inline-block;width:4px;height:4px;border-radius:50%;background:var(--skY);vertical-align:.32em;margin:0 .9em 0 .7em}
+  #sk .sk-tag{display:inline-block;margin-left:1.4em;padding:.45em .6em .4em .8em;border-radius:.35em;background:var(--skY);color:#1f4d14;
+              font-size:.92em;letter-spacing:.18em;vertical-align:.05em}
+  #sk .sk-tag:empty{display:none}
+  #sk .sk-name{font-weight:800;font-size:calc(3*var(--U)/var(--cap));letter-spacing:.005em;line-height:calc(5*var(--U));text-transform:uppercase;white-space:nowrap;
+               text-box:trim-both cap alphabetic;transition:color .5s var(--e)}
+  #sk .sk-srv{width:var(--U);height:var(--U);border-radius:50%;justify-self:center;background:var(--skY);opacity:0;transition:opacity .3s var(--e)}
+  #sk .sk-srv.on{opacity:1}
+  #sk .sk-num{font-weight:800;font-size:calc(8*var(--U)/var(--cap));letter-spacing:-.045em;line-height:1;text-align:right;font-variant-numeric:tabular-nums;
+              text-box:trim-both cap alphabetic;margin-right:-.03em;transition:color .5s var(--e)}
+  #sk .sk-num.trail{color:rgba(255,255,255,.5)}
+  #sk .sk-name.lost{color:rgba(255,255,255,.42)}
+  /* ---- grid overlay: STUDIO ONLY. Turned on by the studio's "Show grid" box (a message straight to its own
+     preview frame, never through the server) or ?grid=1. OBS never gets it. ---- */
+  .gov{display:none}
+  body.showgrid .gov{display:block;position:absolute;pointer-events:none;z-index:9}
+  body.showgrid #sk > .gov,body.showgrid #board > .gov{position:absolute;z-index:9}
+  body.showgrid #sk .gov.base{inset:0;background:repeating-linear-gradient(180deg,rgba(120,220,255,.28) 0 1px,transparent 1px var(--U)),
+                                              repeating-linear-gradient(90deg,rgba(120,220,255,.28) 0 1px,transparent 1px var(--U))}
+  body.showgrid #sk .gov.marg{inset:calc(4*var(--U));outline:1px dashed rgba(255,110,150,.95)}
+  /* red lines: every column and row edge of the layout, numbered by grid line (0 = the board's left / top edge) */
+  body.showgrid #sk .gov.lines{inset:0;z-index:10}
+  #sk .gov.lines b{position:absolute;background:rgba(255,50,100,.95)}
+  #sk .gov.lines b.v{top:0;bottom:0;width:1px}
+  #sk .gov.lines b.h{left:0;right:0;height:1px}
+  #sk .gov.lines b.edge{background:rgba(255,50,100,.45)}
+  #sk .gov.lines em{position:absolute;font:800 10px/1 "Inter Tight",sans-serif;font-style:normal;color:#fff;
+                    background:rgba(255,50,100,.95);padding:2px 3px;border-radius:3px;white-space:nowrap}
+  #sk .gov.lines b.v em{left:2px} #sk .gov.lines b.h em{top:2px}
+
+  /* ---- "sidegrid" layout: the old side-by-side board rebuilt on the 8px grid (U). Columns: tournament name +
+     division | separator line | names | serve dot | score, 3U between each, 4U margins. Rows: team A, team B, 3U
+     apart. Title capitals hang from team A's capital line, the division's last baseline sits on team B's last
+     baseline. Every column width is rounded up to whole squares; capitals are whole squares (title/division 2U,
+     names 3U with 5U line pitch, scores 6U). ---- */
+  #sk .sk-sep{display:none}
+  #sk.side{grid-template-columns:var(--sgL,auto) 0 var(--skCol,auto) var(--U) var(--sgS,auto);grid-template-rows:auto auto;align-items:center}
+  #sk.side .sk-head{grid-column:1 / 2;grid-row:1;align-self:start}
+  #sk.side .sk-foot{grid-column:1 / 2;grid-row:2;align-self:end;color:#fff}
+  #sk.side .sk-ln{display:flex;align-items:flex-start}
+  #sk.side .sk-ln + .sk-ln{margin-top:var(--U)}
+  #sk.side .sk-rd{color:var(--skY)}
+  #sk.side #skN0,#sk.side #skS0,#sk.side #skC0{grid-row:1}
+  #sk.side #skN1,#sk.side #skS1,#sk.side #skC1{grid-row:2}
+  #sk.side .sk-name{grid-column:3}
+  #sk.side .sk-srv{grid-column:4}
+  #sk.side .sk-num{grid-column:5;font-size:calc(6*var(--U)/var(--cap))}
+  #sk.side .sk-sep{display:block;grid-column:2 / 3;grid-row:1 / 3;align-self:stretch;width:0}
+  #sk.side .sk-sep::before{content:"";position:absolute;left:0;top:0;bottom:0;width:1px;background:rgba(255,255,255,.3)}
+  body.showgrid #board > .gov.base{inset:0;z-index:20;background:repeating-linear-gradient(180deg,rgba(120,220,255,.28) 0 1px,transparent 1px 8px),
+                                                 repeating-linear-gradient(90deg,rgba(120,220,255,.28) 0 1px,transparent 1px 8px)}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="board pos-bl" id="board">
+    <svg class="sheet" id="sheet" aria-hidden="true">
+      <defs>
+        <linearGradient id="frontG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#33a04c"/><stop offset=".5" stop-color="#2c8e43"/><stop offset="1" stop-color="#237636"/></linearGradient>
+        <linearGradient id="backG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4f2ea"/><stop offset="1" stop-color="#e8e5da"/></linearGradient>
+        <radialGradient id="light" cx=".18" cy="0" r=".9"><stop offset="0" stop-color="#fff" stop-opacity=".10"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+        <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset=".4" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".12"/></linearGradient>
+        <pattern id="lines" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-32)"><rect width="1" height="7" fill="#fff" opacity=".045"/></pattern>
+        <linearGradient id="scoreG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f3a1e" stop-opacity=".55"/><stop offset="1" stop-color="#0b2e17" stop-opacity=".7"/></linearGradient>
+        <linearGradient id="meteor" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#f7e64a"/><stop offset=".55" stop-color="#ffc21f"/><stop offset="1" stop-color="#f3820f"/></linearGradient>
+        <linearGradient id="glintG" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".45"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+        <clipPath id="frontClip"><path id="frontClipPath"/></clipPath>
+        <filter id="lift" x="-10%" y="-10%" width="120%" height="140%"><feDropShadow dx="0" dy="4" stdDeviation="10" flood-color="#000" flood-opacity=".22"/></filter>
+      </defs>
+      <path id="backPath" fill="url(#backG)"/>
+      <path id="frontPath" fill="url(#frontG)" filter="url(#lift)"/>
+      <g clip-path="url(#frontClip)">
+        <rect id="fxLight" x="0" y="0" width="2000" height="400" fill="url(#light)"/>
+        <rect id="fxShade" x="0" y="0" width="2000" height="400" fill="url(#shade)"/>
+        <linearGradient id="toScore" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0"><stop offset="0" stop-color="#0a2e16" stop-opacity="0"/><stop offset=".55" stop-color="#0a2e16" stop-opacity=".14"/><stop offset="1" stop-color="#0a2e16" stop-opacity=".42"/></linearGradient>
+        <rect id="scoreBlock" x="0" y="0" width="0" height="0" fill="url(#toScore)"/>
+        <rect id="topEdge" x="0" y="0" width="2000" height="1" fill="#fff" opacity=".22"/>
+        <rect class="glint" id="glint" x="0" y="0" width="160" height="800" fill="url(#glintG)"/>
+        <!-- a fine bright trim line just inside the edge, like brushed-metal piping -->
+      </g>
+      <linearGradient id="sepG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".2" stop-color="#fff" stop-opacity=".55"/><stop offset=".8" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+      <g id="sep" fill="none" stroke="url(#sepG)" stroke-width="1" stroke-linecap="round"><path id="sep1"/><path id="sep2"/></g>
+      <path id="sepDot" fill="#e6cf9c"/>
+      <path id="tabAccent" fill="#e6cf9c" opacity=".9"/>
+    </svg>
+
+    <img class="logo fade" id="logo" style="--d:.2s" src="assets/logo-white.png" alt="WPC Series">
+
+    <div class="card" id="card">
+      <div class="row a">
+        <div class="name fade" style="--d:.4s">Name Name</div>
+        <div class="tag"></div>
+        <div class="gms"></div>
+        <div class="srv"><i></i><i></i></div>
+        <div class="score fade" style="--d:.55s"><span class="num cur">0</span></div>
+      </div>
+      <div class="divider"></div>
+      <div class="row b">
+        <div class="name fade" style="--d:.47s">Name Name</div>
+        <div class="tag"></div>
+        <div class="gms"></div>
+        <div class="srv"><i></i><i></i></div>
+        <div class="score fade" style="--d:.6s"><span class="num cur">0</span></div>
+      </div>
+    </div>
+
+
+    <div class="title fade" id="title" style="--d:.5s">World Pickleball<br>Championship 2026</div>
+    <i class="inforule fade" id="infoRule" style="--d:.55s"></i>
+    <i class="gov base"></i>
+    <div class="meta fade" id="meta" style="--d:.6s"><span id="division">Open Doubles</span><i class="mdot"></i><b id="round">Finals</b><span class="mp" id="mp"></span></div>
+  </div>
+  <div id="sk" class="pos-bl" aria-hidden="true">
+    <div class="sk-head" id="skHead">World Pickleball Championship 2026</div>
+    <div class="sk-name" id="skN0">Name<br>Name</div><i class="sk-srv" id="skS0"></i><div class="sk-num" id="skC0">0</div>
+    <div class="sk-name" id="skN1">Name<br>Name</div><i class="sk-srv" id="skS1"></i><div class="sk-num" id="skC1">0</div>
+    <div class="sk-foot" id="skFoot"></div>
+    <i class="gov base"></i><i class="gov marg"></i>
+    <i class="sk-sep" id="skSep"></i>
+    <i class="gov lines" id="skLines"></i>
+  </div>
+</div>
+
+<script>
+(() => {
+  const qs = new URLSearchParams(location.search);
+  const motion = qs.get('motion') !== '0';
+  const $ = (s, el = document) => el.querySelector(s);
+  const board = $('#board');
+  const rows = [$('.row.a'), $('.row.b')];
+
+  const stage = $('#stage');
+  const fitStage = () => { stage.style.transform = `scale(${Math.min(innerWidth / 1920, innerHeight / 1080)})`; };
+  addEventListener('resize', fitStage); fitStage();
+
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  /* ================= LAYOUT ================= */
+  /* GRID. One margin M (state.margin, default 32) is the unit everything is measured in:
+       - M on all four sides, from the board's edge to the text (left, right, top, bottom)
+       - the gutter between the columns is 2M, with the divider line exactly in its middle
+       - two hang lines across both columns: the tournament name's tops sit on the same line as team A's names,
+         the division's tops on the same line as team B's names (cap heights matched, not just boxes)
+       - the divider line runs from the top line to the bottom line
+     The rows are sized for two-line names (NH), so the board keeps one height from match to match. */
+  const gridM = () => { const m = +state.margin; return Number.isFinite(m) && state.margin !== null && state.margin !== '' ? Math.max(8, Math.min(80, m)) : 32; };
+  const NH = 40 * 1.08 * 2;    // two lines of names at full size: the rows' text height
+  // Inter Tight's real letter positions inside a 1.08 line box, in em, measured once its font has loaded:
+  // cap = box top to the top of the capitals, base = box top to the baseline. Margins are measured to the
+  // letters, not to the boxes (a box has empty space above the capitals and below the baseline).
+  const FM = { cap: .28, base: 1.0 };
+  function measureFont() {
+    try {
+      const c = document.createElement('canvas').getContext('2d');
+      c.font = '800 100px "Inter Tight"';
+      const m = c.measureText('H');
+      const asc = m.fontBoundingBoxAscent / 100, desc = m.fontBoundingBoxDescent / 100, capH = m.actualBoundingBoxAscent / 100;
+      if (!(asc > 0 && capH > 0)) return;
+      const half = (1.08 - asc - desc) / 2;
+      FM.cap = half + asc - capH; FM.base = half + asc;
+    } catch (e) {}
+  }
+  measureFont();
+  if (document.fonts) document.fonts.ready.then(() => { measureFont(); if (typeof layout === 'function') layout(); });
+  const F = 10;        // green frame around the card
+  const R = 40;        // outer corner radius by default; the design page's "Corner roundness" sets state.radius
+  const K = .6;        // slant: horizontal run per px of height (same on every slant)
+  const C = 22;        // radius of the rounded in/out curves on every slant
+  const TH = 104;      // logo row height (above the frame)
+  const CH = 220;      // card height (two rows)
+  const BH = 108;      // title band height
+  const DH = 78;       // division strip height
+  const TUCK = 30;     // how far the strip tucks up behind the title band
+  const NAME_MAX = 520;
+
+  // polygon with every corner rounded (works for both outward and inward corners)
+  function roundPoly(pts) {
+    const n = pts.length; let d = '';
+    const unit = (x, y) => { const l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
+    for (let i = 0; i < n; i++) {
+      const [x, y, rad] = pts[i], p = pts[(i - 1 + n) % n], q = pts[(i + 1) % n];
+      const [ax, ay] = unit(p[0] - x, p[1] - y), [bx, by] = unit(q[0] - x, q[1] - y);
+      d += (i ? ' L' : 'M') + (x + ax * rad).toFixed(1) + ',' + (y + ay * rad).toFixed(1)
+         + ` Q${x},${y} ` + (x + bx * rad).toFixed(1) + ',' + (y + by * rad).toFixed(1);
+    }
+    return d + ' Z';
+  }
+
+  function fitNames() {
+    let w = 0;
+    rows.forEach(r => {
+      const nm = $('.name', r), tag = $('.tag', r);
+      nm.style.fontSize = ''; nm.style.minWidth = '';
+      let size = 40;
+      while (nm.offsetWidth > NAME_MAX && size > 24) { size--; nm.style.fontSize = size + 'px'; }
+      const tw_ = +tag.dataset.w || 0;
+      w = Math.max(w, nm.offsetWidth + (tw_ ? tw_ + 16 : 0));
+    });
+    return Math.ceil(w);
+  }
+
+  // Left column: one clean right edge, set by the tournament name (always the same two lines).
+  //   - "WORLD PICKLEBALL" gets letter spacing to end with "CHAMPIONSHIP 2026" (same text every match)
+  //   - a division / round line longer than that edge shrinks to it (down to EDGE_MIN of its size)
+  //   - one a little shorter (within EDGE_NEAR) gets a touch of spacing to meet it, so it doesn't look like a miss
+  //   - a clearly shorter line stays as it is
+  // So the lines never step out into an accidental diagonal. If the tournament name's size is animating, its edge is
+  // worked out from the size it is heading to, not the size mid-animation.
+  // Returns the edge (from the column's left, with the title / division X offsets). state.edgeFit === false: off.
+  const EDGE_MIN = .8, EDGE_NEAR = .1, EDGE_TRACK = .08;
+  function fitEdge(title) {
+    const tl = [...title.querySelectorAll('.tl')], dl = [$('#division'), $('#round')].filter(e => e.textContent.trim());
+    [...tl, ...dl].forEach(e => { e.style.setProperty('--lf', 1); e.style.setProperty('--lt', '0em'); });
+    const tx = state.titleX || 0, dx = state.divX || 0;
+    const now = parseFloat(getComputedStyle(title).fontSize) || 1;
+    const goal = state.titleSize || 32;
+    const ratio = goal / now;                  // title width once its size animation is over
+    if (state.edgeFit === false || !tl.length)
+      return Math.max(0, ...tl.map(e => tx + e.offsetWidth * ratio), ...dl.map(e => dx + e.offsetWidth));
+    const track = (e, want, max) => {           // letter spacing so e ends at want (px wide), measured twice
+      const fs = parseFloat(getComputedStyle(e).fontSize), n = Math.max(1, e.textContent.length);
+      let lt = 0;
+      for (let k = 0; k < 2; k++) {
+        lt = Math.min(max, Math.max(-.02, lt + (want - e.offsetWidth) / n / fs));
+        e.style.setProperty('--lt', lt.toFixed(4) + 'em');
+      }
+    };
+    const tw = Math.max(...tl.map(e => e.offsetWidth));
+    tl.forEach(e => { if (tw - e.offsetWidth >= 2) track(e, tw, .3); });   // em-based: holds at any size
+    const edge = tx + tw * ratio;
+    dl.forEach(e => {
+      const want = edge - dx, w = e.offsetWidth;
+      if (w > want + 1) {                      // too long: shrink to the edge
+        e.style.setProperty('--lf', Math.max(EDGE_MIN, want / w).toFixed(4));
+        for (let k = 0; k < 2 && e.offsetWidth > want + 1; k++)
+          e.style.setProperty('--lf', Math.max(EDGE_MIN, parseFloat(e.style.getPropertyValue('--lf')) * want / e.offsetWidth).toFixed(4));
+      } else if (want - w >= 2 && want - w <= want * EDGE_NEAR) {
+        track(e, want, EDGE_TRACK);            // nearly there: meet the edge
+        if (Math.abs(want - e.offsetWidth) > 3) e.style.setProperty('--lt', '0em');
+      }
+    });
+    return Math.max(edge, ...dl.map(e => dx + e.offsetWidth));
+  }
+
+  function layout() {
+    const logo = $('#logo'), card = $('#card'), title = $('#title'), meta = $('#meta');
+    const nameW = fitNames();
+    if (!$('#mp').classList.contains('swap')) fitMp();
+    $('#infoRule').style.display = 'none';
+
+    const P = 20;                                                 // inner margin of the main card
+    const cap = el => parseFloat(getComputedStyle(el).fontSize) * .17;
+
+    // MAIN CARD: [ logo over title ] [ names + scores ], all on one green surface
+        logo.style.width = 'auto'; logo.style.height = (state.logoSize || 100) + 'px';
+    // ROWS:   division (top) · [ logo | names + scores ] (middle) · title (bottom)
+    // tournament name: the Stinger Studio's two title lines (state.title, from the server), else the default
+    const tt = (Array.isArray(state.title) && state.title[0] ? state.title : ['World Pickleball', 'Championship 2026']).filter(Boolean);
+    const th = tt.map(t => `<span class="tl">${esc(t)}</span>`).join('');
+    if (title.dataset.h !== th) { title.dataset.h = th; title.innerHTML = th; }
+    const nA = $('.name', rows[0]), nB = $('.name', rows[1]);
+    logo.style.width = 'auto'; logo.style.height = Math.round(CH * .42 * (state.logoSize ? state.logoSize / 100 : 1)) + 'px';
+    // division sized to span the logo's width, sitting under it
+    meta.style.setProperty('--fit', 1);
+    const edge = fitEdge(title);
+    const colW2 = Math.max(title.offsetWidth, meta.offsetWidth, edge);
+    const M = gridM();
+    // left column · gap SG (= longest name to its score) · the separator · M · the names (row padding 22)
+    const SG = Math.max(M / 2, Math.min(sepGap(), 3 * M));
+    const CX = M + colW2 + SG + M - 22;
+    const ng = (state.games || []).length;
+    const gw = ng ? ng * 68 + 22 + 2 : 0;                        // earlier games' columns (final width)
+    const cardW = 22 + nameW + gw + 32 + 18 + 26 + 80 + 22;
+    const W = Math.ceil(CX + cardW + P - 22 + 10);
+    // team A's capitals start M from the top; team B's last line sits on a baseline M from the bottom
+    const TOP = M - FM.cap * 40 - CH / 4 + NH / 2;
+    const BOT = M - CH / 4 + NH / 2 - (1.08 - FM.base) * 40;
+
+    const MH = TOP + CH + BOT;
+
+    const dv = $('.divider'); dv.style.width = ''; dv.style.right = '22px';
+
+    // left column: logo beside team A, division beside team B
+    // left column: tournament name beside team A (where the logo was), division beside team B
+    title.style.left = M + 'px'; meta.style.left = M + 'px';
+    // hairlines framing the middle row
+    const rule = $('#infoRule'); rule.style.cssText = 'display:none';
+    const SY0 = M, SY1 = MH - M, SCY = TOP + CH / 2;            // the divider: top line to bottom line
+
+    // tab: square top (hidden), slanted right end, small corners — broadcast tab, not a UI pill
+    // a single champagne hairline where the tab leaves the card
+    $('#tabAccent').setAttribute('d', '');
+    // score column: darker block with a slanted left edge, full height of the main card
+    const sc = $('.score', rows[0]).getBoundingClientRect(), bb = board.getBoundingClientRect(), k = bb.width / board.offsetWidth || 1;
+    const sx = (sc.left - bb.left) / k - 26;
+    // the green deepens from the names towards the scores
+
+    // separator: two slanted hairlines (the meteor's angle) with a champagne pip at the centre line
+    $('#sep2').setAttribute('d', '');
+    const cy = SCY; $('#sepDot').setAttribute('d', '');
+    $('#fxShade').setAttribute('height', MH); $('#fxLight').setAttribute('height', MH);
+    $('#backPath').setAttribute('d', '');
+    glide(CX, W, { P, TOP, MH, SY0, SY1, M, SG });
+  }
+
+  /* Everything that depends on where the names start (CX) and how wide the board is (W): the card, the green
+     sheet, the score shading and the separator. Drawn every frame while the board changes size. */
+  // the gap from the end of the longest team name to its score (where a two-digit score starts, so the gap doesn't
+  // change as points are scored), in board px, leaving out anything that opens between them (finished games'
+  // columns, a tag), so it stays the same all match
+  function sepGap() {
+    const bb = board.getBoundingClientRect(), k = bb.width / (board.offsetWidth || 1) || 1;
+    let end = 0, row = null;
+    rows.forEach(r => {
+      $('.name', r).childNodes.forEach(n => {
+        if (n.nodeType !== 3 || !n.textContent.trim()) return;
+        const rg = document.createRange(); rg.selectNodeContents(n);
+        const x = rg.getBoundingClientRect().right;
+        if (x > end) { end = x; row = r; }
+      });
+    });
+    const nm = row && $('.name', row), srv = row && $('.srv', row), sc = row && $('.score', row), num = sc && $('.num', sc);
+    if (!num) return 2 * gridM();
+    const digits = num.textContent.trim().length || 1;               // tabular digits: every digit is as wide
+    const rg = document.createRange(); rg.selectNodeContents(num);
+    const two = rg.getBoundingClientRect().width / k / digits * 2;  // a two-digit score, CSS px
+    const between = srv.offsetLeft - (nm.offsetLeft + nm.offsetWidth);   // what opened between name and dots
+    return (sc.getBoundingClientRect().right - end) / k - two - Math.max(0, between);
+  }
+  function draw(CX, W, g, rs, ls) {
+    // the line between the teams (rs) and between title and division (ls), from the top of the card
+    rows[0].style.cssText = `top:0;height:${rs}px`;
+    rows[1].style.cssText = `top:${rs}px;height:${CH - rs}px`;
+    $('.divider').style.top = rs + 'px';
+    const title = $('#title'), meta = $('#meta'), card = $('#card');
+    const k = card.getBoundingClientRect().height / (card.offsetHeight || 1) || 1;   // heights to the fraction of a px
+    const h = (el) => el.getBoundingClientRect().height / k;
+    // hang lines: where team A's / B's names start (rows hold NH of text, centred), less the point shift
+    const fsz = el => parseFloat(getComputedStyle(el).fontSize) || 40;
+    // two lines shared by both columns: the TOP line (team A's capitals) and the BASE line (team B's last baseline),
+    // measured from where the names really are, so they hold while a Winner line opens or a losing name shrinks
+    const nA = $('.name', rows[0]), nB = $('.name', rows[1]), wlB = $('.wl', nB);
+    const cb = card.getBoundingClientRect();
+    const at = el => g.TOP + (el.getBoundingClientRect().top - cb.top) / k;
+    const wlH = wlB ? h(wlB) + (parseFloat(getComputedStyle(wlB).marginTop) || 0) : 0;
+    const capLine = at(nA) + FM.cap * fsz(nA);
+    const baseLine = at(nB) + h(nB) - wlH - (1.08 - FM.base) * fsz(nB);
+    const t1 = title.querySelector('.tl') || title;
+    title.style.top = (capLine - FM.cap * fsz(t1)) + 'px';                       // capitals on the top line
+    // the left column's last line sits on the base line too; at game point its badge's bottom does
+    const rd = $('#round'), mp = $('#mp');
+    const mpOn = mp && mp.classList.contains('show') && mp.offsetHeight > 2;
+    const metaH = h(meta);
+    const lastBase = (rd.textContent.trim() ? rd.offsetTop + FM.base * fsz(rd) : metaH);
+    let metaTop = mpOn ? baseLine - metaH : baseLine - lastBase, mt = null;
+    // left column layout (state.leftLayout): 'edges' = title on the top line, division + tag on the bottom line;
+    // 'spread' = the space left over split evenly between title / division / tag (measured to the letters);
+    // the tag ends on the bottom line. 'stack' = one compact stack from the top line, like the sketch: the
+    // division's capitals one title-size below the title's last baseline, the tag right under it.
+    // 'grid' = each part on one of the right column's lines: title on the top line, the tag centred on the line
+    // between the teams, the division on the bottom line (falls back to 'edges' if they would touch).
+    const lay = qs.get('left') || state.leftLayout || 'edges';
+    let mid = null;
+    if (lay === 'grid' && mpOn) {
+      const dv = $('#division'), top = baseLine - lastBase;            // division's last baseline on the bottom line
+      const titleBase = parseFloat(title.style.top) + h(title) - (1.08 - FM.base) * fsz(t1);
+      const mh = h(mp), cy = g.TOP + rs, tagTop = cy - mh / 2;
+      if (tagTop - titleBase >= 8 && top + FM.cap * fsz(dv) - (tagTop + mh) >= 8) { metaTop = top; mid = tagTop - top; }
+    }
+    if (lay === 'rows' && mpOn) {
+      // the left column in the teams' two rows: the division hangs from team B's capitals (JORJA), the tag
+      // rests on the bottom line, the slack goes between them
+      const dv = $('#division'), last = rd.textContent.trim() ? rd : dv;
+      const top = at(nB) + FM.cap * fsz(nB) - FM.cap * fsz(dv);
+      const m = baseLine - h(mp) - top - (last.offsetTop + last.offsetHeight) - (parseFloat(getComputedStyle(meta).rowGap) || 0);
+      if (m >= 4) { metaTop = top; mt = m; }
+    }
+    if (lay === 'stack') {
+      const titleBase = parseFloat(title.style.top) + h(title) - (1.08 - FM.base) * fsz(t1);
+      metaTop = titleBase + fsz(t1) - FM.cap * fsz($('#division'));
+    } else if (mpOn && lay === 'spread') {
+      const dv = $('#division'), last = rd.textContent.trim() ? rd : dv, fD = fsz(dv);
+      const lastB = last.offsetTop + FM.base * fsz(last), dEnd = last.offsetTop + last.offsetHeight;
+      const mpTop = baseLine - h(mp);
+      const titleBase = parseFloat(title.style.top) + h(title) - (1.08 - FM.base) * fsz(t1);
+      const top = (mpTop - lastB + titleBase - FM.cap * fD) / 2;
+      const m = mpTop - top - dEnd - (parseFloat(getComputedStyle(meta).rowGap) || 0);
+      if (m >= 6) { metaTop = top; mt = m; }
+    }
+    mp.style.marginTop = mt === null ? '' : mt + 'px';
+    mp.classList.toggle('free', mt !== null);
+    mp.classList.toggle('mid', mid !== null);
+    mp.style.top = mid === null ? '' : mid + 'px';
+    meta.style.top = metaTop + 'px';
+    // something in the space between the tournament name and the division (state.leftFill):
+    // 'line' = the team divider carried across the left column; 'logo' = the WPC mark, centred in the space
+    const fill = qs.get('fill') || state.leftFill || '', dvE = $('#division');
+    const gapTop = parseFloat(title.style.top) + h(title) - (1.08 - FM.base) * fsz(t1);     // title's last baseline
+    const gapBot = metaTop + FM.cap * fsz(dvE);                                           // division's capitals
+    let lr = $('#leftRule'), lg = $('#gapLogo');
+    if (fill === 'line') {
+      if (!lr) { lr = document.createElement('div'); lr.id = 'leftRule'; board.appendChild(lr); }
+      const y = g.TOP + rs;                                     // the same height as the line between the teams
+      lr.style.cssText = `position:absolute;left:${g.M}px;top:${y}px;width:${CX + 22 - (g.SG || 0) - 2 * g.M}px;height:1px;` +
+        'background:linear-gradient(90deg,rgba(255,255,255,.3),rgba(255,255,255,.3) 88%,rgba(255,255,255,0))';
+    } else if (lr) lr.remove();
+    if (fill === 'logo') {
+      if (!lg) { lg = document.createElement('img'); lg.id = 'gapLogo'; lg.src = 'assets/logo-white.png'; lg.alt = 'WPC'; board.appendChild(lg); }
+      const space = gapBot - gapTop, lh = Math.max(0, space * .5);
+      lg.style.cssText = `position:absolute;left:${g.M}px;top:${gapTop + (space - lh) / 2}px;height:${lh}px;width:auto`;
+    } else if (lg) lg.remove();
+    $('#card').style.cssText = `left:${CX}px;top:${g.TOP}px;width:${W - CX - g.P + 12}px;height:${CH}px`;
+    board.style.width = W + 'px'; board.style.height = g.MH + 'px';
+    const rr = Math.max(0, Math.min(g.MH / 2, Number.isFinite(+state.radius) && state.radius !== null && state.radius !== '' ? +state.radius : R));
+    const front = roundPoly([[0, 0, rr], [W, 0, rr], [W, g.MH, rr], [0, g.MH, rr]]);
+    $('#frontPath').setAttribute('d', front); $('#frontClipPath').setAttribute('d', front);
+    const nx = CX + 22, gr = $('#toScore');
+    gr.setAttribute('x1', nx); gr.setAttribute('x2', W);
+    const sb = $('#scoreBlock'); sb.setAttribute('x', nx); sb.setAttribute('width', Math.max(0, W - nx)); sb.setAttribute('height', g.MH);
+    // the separator: as far from the left column as the longest name is from its score, and M before the names
+    const mx = CX + 22 - g.M;                                    // M before the names
+    $('#sep1').setAttribute('d', `M${mx},${g.SY0} L${mx},${g.SY1}`);
+    const sg = $('#sepG'); sg.setAttribute('gradientUnits', 'userSpaceOnUse');
+    sg.setAttribute('y1', g.SY0); sg.setAttribute('y2', g.SY1); sg.setAttribute('x1', mx); sg.setAttribute('x2', mx);
+    // the meteor gradient spans the board; every coloured text is a window onto it
+    const bb = board.getBoundingClientRect(), bk = bb.width / (W || 1) || 1;
+    board.querySelectorAll('.title, #round .rt, .name .wl, .gms b, .meta .mp').forEach(el => {
+      const x = (el.getBoundingClientRect().left - bb.left) / bk;
+      el.style.backgroundSize = W + 'px 100%';
+      el.style.backgroundPosition = (-x) + 'px 0';
+      el.style.setProperty('--bw', W + 'px'); el.style.setProperty('--bx', (-x) + 'px');
+    });
+    rows.forEach(r => {                                    // the bar sits 4px in from the row's left
+      r.style.setProperty('--mw', W + 'px');
+      r.style.setProperty('--mx', (-((r.getBoundingClientRect().left - bb.left) / bk + 4)) + 'px');
+    });
+    board.querySelectorAll('.srv i').forEach(el => {
+      el.style.setProperty('--mw', W + 'px');
+      el.style.setProperty('--mx', (-((el.getBoundingClientRect().left - bb.left) / bk)) + 'px');
+    });
+    const svg = $('#sheet');
+    svg.setAttribute('width', W); svg.setAttribute('height', g.MH); svg.setAttribute('viewBox', `0 0 ${W} ${g.MH}`);
+  }
+  /* The board is exactly as wide as what is in it, measured every frame while anything is moving. Tags and game
+     columns open and close with CSS (width, on cubic-bezier(.65,0,.35,1) over .65 s) and the green sheet and the
+     score column follow them frame by frame, so they can never drift apart. Where the names start (CX) only moves
+     when the left column's text changes width; that glides on the same curve. */
+  const GLIDE = 650, ease = t => (t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  const gl = { until: 0, raf: 0, g: null };
+  const tw = {};                              // cx: names' left edge; rs: team split; ls: title/division split
+  let winRow = -1, pointOn = false;           // set by render()
+  const WIN_D = 20, POINT_D = 20;   // WIN_D: the winner's row grows by this; 20 keeps top and bottom margins equal   // POINT_D: at game point the division moves up so its badge ends on the bottom grid line
+  function tweenTo(k, v, now, snap) {
+    const t = tw[k] || (tw[k] = { cur: v, to: v });
+    if (snap) { t.cur = t.to = v; } else if (t.to !== v) { t.from = t.cur; t.to = v; t.t0 = now; }
+  }
+  function tweenAt(k, now) {
+    const t = tw[k];
+    if (t.cur !== t.to) { const p = Math.min(1, (now - t.t0) / GLIDE); t.cur = p >= 1 ? t.to : t.from + (t.to - t.from) * ease(p); }
+    return t.cur;
+  }
+  function contentW() {                       // the wider row's contents, as laid out right now
+    const card = $('#card'), k = card.getBoundingClientRect().width / (card.offsetWidth || 1) || 1;
+    let w = 0;
+    rows.forEach(r => {
+      let sum = 0;
+      for (const el of r.children) {
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none') continue;
+        sum += el.getBoundingClientRect().width / k + (parseFloat(cs.marginRight) || 0);
+        if (!el.classList.contains('gms')) sum += parseFloat(cs.marginLeft) || 0;   // its auto margin is free space
+      }
+      w = Math.max(w, sum);
+    });
+    return w + 44;                              // the rows' own padding
+  }
+  function glide(CX, _W, g) {
+    gl.g = g;
+    const now = performance.now(), snap = !tw.cx || !visible || !motion || qs.get('snap') === '1';
+    tweenTo('cx', CX, now, snap);
+    tweenTo('rs', CH / 2 + (winRow === 0 ? WIN_D : winRow === 1 ? -WIN_D : 0), now, snap);
+    tweenTo('ls', CH / 2 - (pointOn ? POINT_D : 0), now, snap);
+    gl.until = now + 1000;                      // covers the .25 s text dips plus the .65 s openings
+    if (!gl.raf) frame(now);                    // otherwise the running loop picks it up next frame
+  }
+  function frame(now) {
+    gl.raf = 0;
+    const cx = tweenAt('cx', now), rs = tweenAt('rs', now), ls = tweenAt('ls', now);
+    draw(cx, cx + contentW() + gl.g.P - 12, gl.g, rs, ls);
+    const moving = Object.values(tw).some(t => t.cur !== t.to);
+    if (now < gl.until || moving) gl.raf = requestAnimationFrame(frame);
+  }
+
+  /* A tag opens to its text's width (the board glides to make room), then fades in. A different tag fades out,
+     changes, and opens to the new width; no tag closes after fading. */
+  function setTag(tag, want) {
+    if ((tag.dataset.t || '') === want) return;
+    const had = tag.dataset.t || '';
+    tag.dataset.t = want;
+    clearTimeout(tag._t);
+    const apply = (relayout) => {
+      if (want) {
+        tag.textContent = want;
+        tag.dataset.w = tag.scrollWidth;
+        tag.style.width = tag.dataset.w + 'px';
+        tag.classList.add('show');
+      } else {
+        tag.dataset.w = 0;
+        tag.style.width = '0px';
+        tag.classList.remove('show');
+        tag._t = setTimeout(() => { if (!tag.dataset.t) tag.textContent = ''; }, 700);
+      }
+      if (relayout) layout();
+    };
+    if (visible && motion && had) {         // fade the old text out first
+      tag.classList.remove('show');
+      tag._t = setTimeout(() => apply(true), 220);
+    } else apply(false);
+  }
+  /* The tag slot: its width follows its text (so it can glide), "hot" = game / match point. */
+  function mpParts() {
+    const mp = $('#mp');
+    let mt = mp.querySelector('.mt');
+    if (!mt) { mp.textContent = ''; mt = document.createElement('span'); mt.className = 'mt'; mp.appendChild(mt); }
+    return [mp, mt];
+  }
+  function fitMp() {
+    const [mp, mt] = mpParts();
+    if (!mt.textContent) return;
+    const fs = parseFloat(getComputedStyle(mp).fontSize) || 18;
+    mp.style.width = Math.ceil(mt.offsetWidth - .2 * fs + 1.1 * fs) + 'px';   // + the .55em padding each side
+  }
+  function setMp(want, hot) {
+    const [mp, mt] = mpParts();
+    const key = want + (hot ? '!' : '');
+    if ((mp.dataset.k || '') === key) return;
+    const had = mp.dataset.k || '';
+    mp.dataset.k = key;
+    clearTimeout(mp._t);
+    const apply = () => {
+      if (want) { mt.textContent = want; fitMp(); }
+      mp.classList.toggle('hot', !!hot);
+      mp.classList.toggle('show', !!want);
+    };
+    if (had && want && visible && motion) {
+      mp.classList.add('swap');                                   // old text out (.2 s) ...
+      mp._t = setTimeout(() => {
+        apply();                                                  // ... width glides, colour cross-fades ...
+        requestAnimationFrame(() => requestAnimationFrame(() => mp.classList.remove('swap')));   // ... new text up
+        layout();
+      }, 200);
+    } else {
+      mp.classList.remove('swap');
+      apply();
+    }
+  }
+  /* Text that changes on air dips out, changes, and comes back. */
+  function swapHtml(el, html) {
+    if (el.dataset.h === html) return;
+    const first = el.dataset.h == null;
+    el.dataset.h = html;
+    clearTimeout(el._t);
+    if (first || !visible || !motion) { el.innerHTML = html; return; }
+    el.classList.add('swap');
+    el._t = setTimeout(() => { el.innerHTML = el.dataset.h; el.classList.remove('swap'); layout(); }, 250);
+  }
+
+  const glint = () => { const g = $('#glint'); g.classList.remove('go'); void g.getBBox(); g.classList.add('go'); };
+
+  /* ================= STATE ================= */
+  const state = {
+    division: 'Open Doubles', round: 'Finals',
+    teams: [{ name: 'Name / Name', score: 0, tag: '' }, { name: 'Name / Name', score: 0, tag: '' }],
+    serving: 0, server: 1, pos: 'bl', scale: 1, games: [],
+  };
+  let visible = false;
+  const shownScore = [null, null];
+
+  function setScore(i, val, wasColor, wasTransform) {
+    const cell = $('.score', rows[i]);
+    const cur = cell.querySelector('.num.cur');
+    const prev = shownScore[i];
+    shownScore[i] = val;
+    if (!cur || prev === null || !visible || !motion) { if (cur) cur.textContent = val; return; }
+    if (String(prev) === String(val)) return;
+    const up = Number(val) >= Number(prev);
+    const dir = up ? -1 : 1;
+    cell.querySelectorAll('.num.out,.num.gone').forEach(e => e.remove());
+    // the number leaving keeps the brightness it was showing (not the new lead's), so nothing lights up early
+    if (wasColor) { cur.style.transition = 'none'; cur.style.color = wasColor; }
+    if (wasTransform && wasTransform !== 'none') {
+      // still rolling in (a quick second point): roll out from where it is, not from its resting place
+      cur.className = 'num gone';
+      cur.animate([{ transform: wasTransform }, { transform: `translateY(${dir * 100}%)` }],
+                  { duration: 550, easing: 'cubic-bezier(.65,0,.35,1)', fill: 'forwards' });
+    } else {
+      cur.className = 'num out'; cur.style.setProperty('--dir', dir);
+    }
+    setTimeout(() => cur.remove(), 600);
+    const n = document.createElement('span');
+    n.className = 'num cur enter'; n.style.setProperty('--dir', dir); n.textContent = val;
+    cell.appendChild(n);
+    // no light sweep on a score change (taken out on request)
+  }
+
+  function render() {
+    const free = typeof state.x === 'number' && typeof state.y === 'number';
+    board.className = 'board ' + (free ? 'pos-free' : 'pos-' + state.pos) + (visible ? ' in' : '') + (qs.get('snap') === '1' ? ' snap' : '')
+      + ({ flat: ' flat', mix: ' flat mix' }[qs.get('style') || state.style] || '');
+    board.style.left = free ? state.x + 'px' : '';
+    board.style.top = free ? state.y + 'px' : '';
+    board.style.setProperty('--scale', state.scale);
+    if (state.titleSize) board.style.setProperty('--titleSize', state.titleSize + 'px');
+    // gradients from the design page: the green card (top-left to bottom-right) and the coloured text (left to right)
+    const hex = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : null;
+    const mix = (a, b, t) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.substr(i, 2), 16) * (1 - t) + parseInt(b.substr(i, 2), 16) * t).toString(16).padStart(2, '0')).join('');
+    const flat = (qs.get('style') || state.style) === 'flat';   // mix keeps v2's green
+    const cA = hex(state.cardA) || (flat ? '#3aa652' : '#33a04c'), cB = hex(state.cardB) || (flat ? '#1f6e30' : '#237636');
+    const stops = document.querySelectorAll('#frontG stop'), fg = $('#frontG');
+    stops[0].setAttribute('stop-color', cA); stops[1].setAttribute('stop-color', mix(cA, cB, flat ? .45 : .5)); stops[2].setAttribute('stop-color', cB);
+    stops[1].setAttribute('offset', flat ? '.55' : '.5');
+    fg.setAttribute('y2', flat ? '.35' : '1');             // flat: mostly left to right, like the sketch
+    if (hex(state.textA) || hex(state.textB)) {
+      const a = hex(state.textA) || '#ebe93e', b = hex(state.textB) || '#fa8720';
+      const st = `${a} 0%,${mix(a, b, .35)} 42%,${mix(a, b, .75)} 80%,${b} 100%`;
+      board.style.setProperty('--meteor', `linear-gradient(90deg,${st})`);
+      board.style.setProperty('--meteorV', `linear-gradient(180deg,${st})`);
+    } else { board.style.removeProperty('--meteor'); board.style.removeProperty('--meteorV'); }
+    if (hex(state.textA)) board.style.setProperty('--flatY', state.textA); else board.style.removeProperty('--flatY');
+    board.style.setProperty('--titleX', (state.titleX || 0) + 'px');
+    board.style.setProperty('--titleY', (state.titleY || 0) + 'px');
+    board.style.setProperty('--divX', (state.divX || 0) + 'px');
+    board.style.setProperty('--divY', (state.divY || 0) + 'px');
+    if (state.divSize) board.style.setProperty('--divSize', state.divSize + 'px');
+    [['titleColor', '--titleColor'], ['divColor', '--divColor'], ['roundColor', '--roundColor']].forEach(([k, v]) => { if (state[k]) board.style.setProperty(v, state[k]); });
+    // two balanced lines: 'WOMEN'S DOUBLES' / 'OPEN · SEMIFINALS' (the last word of a 3+ word division joins the
+    // round); a 1-2 word division stays whole: 'MIXED DOUBLES' / 'FINALS'
+    const dw = String(state.division || '').trim().split(/\s+/);
+    const last = dw.length > 2 ? dw.pop() : '';
+    swapHtml($('#division'), esc(dw.join(' ')));
+    swapHtml($('#round'), (last ? `<span class="dlast">${esc(last)}</span><i class="rdot"></i>` : '') + `<span class="rt">${esc(state.round || '')}</span>`);
+    const was = rows.slice(0, 2).map(r => {
+      const c = r.querySelector('.score .num.cur'); if (!c) return [null, null];
+      const cs = getComputedStyle(c);
+      return [cs.color, c.getAnimations().some(a => a.playState === 'running') ? cs.transform : null];
+    });
+    state.teams.forEach((t, i) => {
+      const el = rows[i];
+      const nm = $('.name', el);
+      if (nm.dataset.n !== t.name) { nm.dataset.n = t.name; nm.innerHTML = String(t.name).split('/').map(x => esc(x.trim())).join('<br>') + '<span class="wl">Winner</span>'; }
+      el.classList.toggle('serving', visible && state.serving === i);
+      const sa = Number(state.teams[0].score), sb = Number(state.teams[1].score);
+      el.classList.toggle('lead', i === 0 ? sa >= sb : sb >= sa);
+      const d = el.querySelectorAll('.srv i');
+      d[0].classList.add('on');
+      d[1].classList.toggle('on', state.server >= 2);
+      setScore(i, t.score, was[i][0], was[i][1]);
+      // only a new game's column animates; the others stay put
+      const gms = $('.gms', el), games = state.games || [];
+      while (gms.children.length > games.length) gms.lastElementChild.remove();
+      games.forEach((g, j) => {
+        let b = gms.children[j];
+        if (!b) { b = document.createElement('b'); if (visible && motion) b.className = 'new'; gms.appendChild(b); }
+        if (b.textContent !== String(g[i])) b.textContent = g[i];
+        b.classList.toggle('won', g[i] > g[1 - i]);
+      });
+      gms.classList.toggle('has', games.length > 0);
+    });
+    const tags = state.teams.map(t => t.tag || '');
+    const ti = tags[0] ? 0 : tags[1] ? 1 : -1;
+    const tag = ti >= 0 ? tags[ti] : '';
+    winRow = tag === 'WINNER' ? ti : -1;
+    pointOn = !!tag && tag !== 'WINNER';
+    rows.forEach((el, i) => {
+      el.classList.toggle('flag', pointOn && i === ti);
+      el.classList.toggle('won', i === winRow);
+      el.classList.toggle('lost', winRow >= 0 && i !== winRow);
+      el.classList.toggle('squeezed', winRow >= 0 && i !== winRow);
+    });
+    board.classList.toggle('pt', pointOn);
+    setMp(pointOn ? tag : (state.info || ''), pointOn);
+    layout();    renderStack(tag);
+  }
+
+  // the "stack" layout: same state, the magazine board (#sk) instead of #board
+  function renderStack(tag) {
+    const lay = qs.get('layout') || state.layout, side = lay === 'sidegrid', stack = lay === 'stack' || side;
+    document.body.classList.toggle('stack', stack);
+    const sk = $('#sk');
+    const free = typeof state.x === 'number' && typeof state.y === 'number';
+    sk.className = (free ? 'pos-free' : 'pos-' + state.pos) + (side ? ' side' : '') + (stack && visible ? ' on' : '');
+    sk.style.left = free ? state.x + 'px' : ''; sk.style.top = free ? state.y + 'px' : '';
+    sk.style.setProperty('--scale', state.scale);
+    if (!stack) return;
+    const hex = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : null;
+    const mix = (a, b, t) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.substr(i, 2), 16) * (1 - t) + parseInt(b.substr(i, 2), 16) * t).toString(16).padStart(2, '0')).join('');
+    const cA = hex(state.cardA) || '#33a04c', cB = hex(state.cardB) || '#237636';
+    sk.style.setProperty('--skA', cA); sk.style.setProperty('--skB', cB); sk.style.setProperty('--skM', mix(cA, cB, .5));
+    if (hex(state.textA)) sk.style.setProperty('--skY', state.textA); else sk.style.removeProperty('--skY');
+    const r = Number.isFinite(+state.radius) && state.radius !== null && state.radius !== '' ? +state.radius : 37;
+    sk.style.setProperty('--skR', r + 'px');
+    // title and division capitals: 1 or 2 grid squares tall (look key smallU, or ?small=1)
+    sk.style.setProperty('--sm', String(qs.get('small') || state.smallU) === '1' ? 1 : 2);
+    const tt = (Array.isArray(state.title) && state.title[0] ? state.title : ['World Pickleball', 'Championship 2026']).filter(Boolean);
+    $('#skHead').innerHTML = side ? tt.map(t => `<div class="sk-ln"><span class="sk-fit">${esc(t)}</span></div>`).join('')
+                                  : `<span class="sk-fit">${esc(tt.join(' '))}</span>`;
+    const dw = String(state.division || '').trim().split(/\s+/).filter(Boolean);
+    const lastW = dw.length > 2 ? dw.pop() : '';
+    const parts = [dw.join(' '), lastW, state.round || ''].filter(Boolean);
+    $('#skFoot').dataset.parts = JSON.stringify(parts);
+    const tagHtml = `<span class="sk-tag">${esc(tag && tag !== 'WINNER' ? tag : '')}</span>`;
+    if (side) {
+      // two lines like the old board: the division, then its last word · the round (round in yellow)
+      const l1 = parts.length > 1 ? parts[0] : '', rest = parts.length > 1 ? parts.slice(1) : parts;
+      const r2 = rest.map((p, i) => i === rest.length - 1 && state.round ? `<b class="sk-rd">${esc(p)}</b>` : esc(p)).join('<i class="sk-dot"></i>');
+      $('#skFoot').innerHTML = (l1 ? `<div class="sk-ln"><span class="sk-fit">${esc(l1)}</span></div>` : '') +
+        `<div class="sk-ln"><span class="sk-fit">${r2}</span>${tagHtml}</div>`;
+    } else $('#skFoot').innerHTML = '<span class="sk-fit">' + parts.map(esc).join('<i class="sk-dot"></i>') + '</span>' + tagHtml;
+    const sa = Number(state.teams[0].score), sb = Number(state.teams[1].score);
+    state.teams.forEach((t, i) => {
+      $('#skN' + i).innerHTML = String(t.name).split('/').map(x => esc(x.trim())).join('<br>');
+      $('#skN' + i).classList.toggle('lost', winRow >= 0 && i !== winRow);
+      $('#skS' + i).classList.toggle('on', winRow < 0 && state.serving === i);
+      const c = $('#skC' + i); c.textContent = t.score;
+      c.classList.toggle('trail', i === 0 ? sa < sb : sb < sa);
+    });
+    fitSmall();
+  }
+
+  // track the title and the division so each runs from the left margin to the right edge of the names column
+  // (the letters' own spacing changes; their size stays 2 grid units)
+  function fitSmall() {
+    const sk = $('#sk'); if (!document.body.classList.contains('stack')) return;
+    const k = sk.getBoundingClientRect().width / (sk.offsetWidth || 1) || 1;
+    // names column: its natural width rounded UP to whole grid squares, so every column line (red) sits on the 8px grid
+    sk.style.setProperty('--skCol', 'auto');
+    const U = 8, nat = Math.max($('#skN0').offsetWidth, $('#skN1').offsetWidth);
+    sk.style.setProperty('--skCol', Math.ceil(nat / U - 0.01) * U + 'px');
+    // the title runs from the names' left edge to a chosen vertical grid line (look key titleEnd: 0 = the board's left
+    // edge, 1 = 8px, ...). Not set: the score column's left line.
+    const nameL = $('#skN0').getBoundingClientRect().left, skL = sk.getBoundingClientRect().left;
+    const te = Number(state.titleEnd), useTe = state.titleEnd !== null && state.titleEnd !== '' && state.titleEnd !== undefined && Number.isFinite(te);
+    const col = useTe ? te * U - (nameL - skL) / k : ($('#skC0').getBoundingClientRect().left - nameL) / k;
+    const cv = fitSmall.cv || (fitSmall.cv = document.createElement('canvas').getContext('2d'));
+    const fit = (el, target = col) => {
+      const w = ls => { el.style.letterSpacing = ls + 'px'; return el.getBoundingClientRect().width / k; };
+      const w0 = w(0), n = (w(10) - w0) / 10;              // n = how many gaps the tracking opens
+      // the last letter's ink stops short of its advance (side bearing): reach the line with the ink, not the box
+      const cs = getComputedStyle(el), txt = el.textContent.trim(), last = txt.slice(-1);
+      cv.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      const m = cv.measureText(last), bear = last ? Math.max(0, m.width - m.actualBoundingBoxRight) : 0;
+      const ls = n > 1 ? (target + bear - w0) / (n - 1) : 0;  // the last letter's trailing space doesn't count
+      el.style.letterSpacing = ls + 'px'; el.style.marginRight = -ls + 'px';
+      return ls;
+    };
+    // scores: the last digit's ink (not its box) ends exactly on the right margin line
+    for (const c of [$('#skC0'), $('#skC1')]) {
+      const cs = getComputedStyle(c), t = c.textContent.trim(); if (!t) continue;
+      cv.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      const m = cv.measureText(t.slice(-1)), bear = m.width - m.actualBoundingBoxRight, ls = parseFloat(cs.letterSpacing) || 0;
+      c.style.marginRight = -(ls + bear) + 'px';
+    }
+    if (sk.classList.contains('side')) {
+      // left column: the widest of its lines at a light .06em spacing, rounded UP to whole squares. Both title lines
+      // are spaced to end exactly on its right line; the division takes the title's spacing (tighter if it must fit).
+      const hl = [...document.querySelectorAll('#skHead .sk-fit')], fl = [...document.querySelectorAll('#skFoot .sk-fit')];
+      const base = .06 * (parseFloat(getComputedStyle($('#skHead')).fontSize) || 16);
+      const nat = el => { el.style.letterSpacing = base + 'px'; el.style.marginRight = -base + 'px'; return el.getBoundingClientRect().width / k - base; };
+      const L = Math.ceil(Math.max(0, ...hl.map(nat), ...fl.map(nat)) / U - .01) * U;
+      sk.style.setProperty('--sgL', L + 'px');
+      // score column: two digits wide, rounded up to whole squares (so it doesn't jump between 9 and 10)
+      const ccs = getComputedStyle($('#skC0'));
+      cv.font = `${ccs.fontWeight} ${ccs.fontSize} ${ccs.fontFamily}`;
+      sk.style.setProperty('--sgS', Math.ceil((cv.measureText('00').width + 2 * (parseFloat(ccs.letterSpacing) || 0)) / U - .01) * U + 'px');
+      const ls = hl.length ? Math.min(...hl.map(el => fit(el, L))) : base;
+      fl.forEach(el => {
+        el.style.letterSpacing = ls + 'px'; el.style.marginRight = -ls + 'px';
+        if (el.getBoundingClientRect().width / k - ls > L + .5) fit(el, L);
+      });
+      // the scores' ink on the right margin again (their font size changed with the layout)
+      for (const c of [$('#skC0'), $('#skC1')]) {
+        const cs = getComputedStyle(c), t = c.textContent.trim(); if (!t) continue;
+        cv.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+        const m = cv.measureText(t.slice(-1)), bear = m.width - m.actualBoundingBoxRight, l = parseFloat(cs.letterSpacing) || 0;
+        c.style.marginRight = -(l + bear) + 'px';
+      }
+      drawLines();
+      return;
+    }
+    const head = $('#skHead .sk-fit'), headLs = head ? fit(head) : 0;
+    // the division uses the title's letter spacing (same size, so the same rhythm) and ends wherever that takes it
+    const foot = $('#skFoot .sk-fit'), fd = $('#skFoot');
+    if (foot) {
+      // squeezed (negative spacing): drop the yellow dots, plain word spaces instead
+      if (headLs < 0 && foot.querySelector('.sk-dot')) {
+        let parts = []; try { parts = JSON.parse(fd.dataset.parts || '[]'); } catch (e) {}
+        foot.innerHTML = parts.map(esc).join(' ');
+      }
+      foot.style.letterSpacing = headLs + 'px'; foot.style.marginRight = -headLs + 'px';
+    }
+    drawLines();
+  }
+
+  // studio grid: a red line on every column and row edge, numbered in grid squares from the board's top-left corner
+  function drawLines() {
+    const box = $('#skLines'), sk = $('#sk'); if (!box) return;
+    if (!document.body.classList.contains('showgrid') || !document.body.classList.contains('stack')) { box.innerHTML = ''; return; }
+    const cs = getComputedStyle(sk);
+    const edges = (tpl, gap, start) => {
+      const out = []; let x = start;
+      tpl.split(' ').map(parseFloat).forEach((w, i, a) => { out.push(x); x += w; out.push(x); if (i < a.length - 1) x += gap; });
+      return [...new Set(out.map(v => Math.round(v * 100) / 100))];
+    };
+    const xs = edges(cs.gridTemplateColumns, parseFloat(cs.columnGap) || 0, parseFloat(cs.paddingLeft) || 0);
+    const ys = edges(cs.gridTemplateRows, parseFloat(cs.rowGap) || 0, parseFloat(cs.paddingTop) || 0);
+    const W = sk.offsetWidth, H = sk.offsetHeight;
+    const lab = v => { const n = v / 8; return Math.abs(n - Math.round(n)) < .01 ? String(Math.round(n)) : n.toFixed(2); };
+    box.innerHTML =
+      xs.map((x, i) => `<b class="v" style="left:${x}px"><em style="top:${4 + (i % 2) * 16}px">${lab(x)}</em></b>`).join('') +
+      ys.map((y, i) => `<b class="h" style="top:${y}px"><em style="left:${4 + (i % 2) * 22}px">${lab(y)}</em></b>`).join('') +
+      `<b class="v edge" style="left:${W - 1}px"><em style="top:36px;left:auto;right:2px">${lab(W)}</em></b>` +
+      `<b class="h edge" style="top:${H - 1}px"><em style="top:auto;bottom:2px">${lab(H)}</em></b>`;
+  }
+  if (document.fonts) document.fonts.ready.then(() => fitSmall());
+
+  function show() {
+    if (visible) return;
+    rows.forEach((el, i) => { $('.score', el).innerHTML = `<span class="num cur">${esc(state.teams[i].score)}</span>`; shownScore[i] = null; });
+    void board.offsetWidth;
+    visible = true;
+    render();
+    shownScore[0] = state.teams[0].score; shownScore[1] = state.teams[1].score;
+  }
+  function hide() { if (!visible) return; visible = false; render(); }
+
+  function update(patch) {
+    if (!patch || typeof patch !== 'object') return;
+    if (patch.type === 'wpc:update' && patch.data) patch = patch.data;
+    const p = { ...patch };
+    if (p.teamA) { p.teams = p.teams || []; p.teams[0] = p.teamA; }
+    if (p.teamB) { p.teams = p.teams || []; p.teams[1] = p.teamB; }
+    if (Array.isArray(p.teams)) p.teams.forEach((t, i) => { if (t && state.teams[i]) state.teams[i] = { ...state.teams[i], ...t }; });
+    if (p.serving === 'A' || p.serving === 'a') p.serving = 0;
+    if (p.serving === 'B' || p.serving === 'b') p.serving = 1;
+    for (const k of ['games', 'info', 'style', 'layout', 'smallU', 'titleEnd', 'leftLayout', 'leftFill', 'title', 'division', 'round', 'serving', 'server', 'pos', 'scale', 'x', 'y', 'titleSize', 'titleX', 'titleY', 'divSize', 'divX', 'divY', 'logoSize', 'titleColor', 'divColor', 'roundColor', 'radius', 'margin', 'cardA', 'cardB', 'textA', 'textB']) if (p[k] !== undefined) state[k] = p[k];
+    if (p.visible === false) return hide();
+    if (p.visible === true && !visible) return show();
+    render();
+  }
+
+  window.WPC = { update, show: () => update({ visible: true }), hide: () => update({ visible: false }), get state() { return JSON.parse(JSON.stringify(state)); } };
+
+  const safeJSON = s => { try { return JSON.parse(s); } catch { return null; } };
+  // studio-only grid overlay: the studio posts {type:'wpc:studio', grid:true/false} to its own preview frame
+  document.body.classList.toggle('showgrid', qs.get('grid') === '1');
+  addEventListener('message', e => { const d = e.data; if (d && d.type === 'wpc:studio' && 'grid' in d) { document.body.classList.toggle('showgrid', !!d.grid); drawLines(); } });
+  addEventListener('message', e => update(typeof e.data === 'string' ? safeJSON(e.data) : e.data));
+  if ('BroadcastChannel' in window) new BroadcastChannel('wpc-scoreboard').onmessage = e => update(e.data);
+  if (location.protocol.startsWith('http') && 'EventSource' in window && qs.get('live') !== '0') {
+    // the page's ONE live connection (Chrome allows only 6 per server across all tabs); the look script below
+    // gets the same messages through the 'wpc-state' event instead of opening its own
+    new EventSource('/events').onmessage = e => {
+      const d = safeJSON(e.data);
+      update(d);
+      if (d) dispatchEvent(new CustomEvent('wpc-state', { detail: d }));
+    };
+  }
+
+  const init = { teams: [{}, {}] };
+  if (qs.get('pos')) init.pos = qs.get('pos');
+  if (qs.get('scale')) init.scale = Number(qs.get('scale')) || 1;
+  if (qs.get('x') && qs.get('y')) { init.x = Number(qs.get('x')); init.y = Number(qs.get('y')); }
+  if (qs.get('div')) init.division = qs.get('div');
+  if (qs.get('round')) init.round = qs.get('round');
+  if (qs.get('a')) init.teams[0].name = qs.get('a');
+  if (qs.get('b')) init.teams[1].name = qs.get('b');
+  if (qs.get('sa')) init.teams[0].score = Number(qs.get('sa'));
+  if (qs.get('sb')) init.teams[1].score = Number(qs.get('sb'));
+  if (qs.get('serve')) init.serving = qs.get('serve') === 'b' ? 1 : 0;
+  update(init);
+
+  // re-measure once the font is in, then bring the board on
+  (document.fonts ? document.fonts.ready : Promise.resolve())
+    .then(() => { layout(); setTimeout(() => { if (qs.get('hidden') !== '1') show(); }, 150); });
+})();
+</script>
+<script>
+/* serve-dot size from the control page (state.dotSize, px) */
+(() => {
+  const st = document.createElement('style'); document.head.appendChild(st);
+  const cfg = {};
+  const ap = p => {
+    const gapBefore = cfg.nameGap;
+    ['dotSize', 'dotX', 'scoreX', 'nameGap'].forEach(k => { if (p && p[k] !== undefined && p[k] !== null) cfg[k] = p[k]; });
+    const v = cfg.dotSize, dx = cfg.dotX || 0, sx = cfg.scoreX || 0;
+    st.textContent =
+      /* both scores share one column: same width, right-aligned, equal-width digits */
+      `.score .num{justify-content:flex-end !important;font-variant-numeric:tabular-nums !important}` +
+      /* point light: a faint, slow sheen instead of a bright flash */
+      `#glint{opacity:.28 !important}.glint.go{animation-duration:1.8s !important;animation-timing-function:cubic-bezier(.45,0,.25,1) !important}` +
+      /* score change: a clean odometer roll — both numbers move together, no fade or blur */
+      `.score .num.out{animation:wpcOut .55s cubic-bezier(.65,0,.35,1) forwards !important}` +
+      `.score .num.enter{animation:wpcIn .55s cubic-bezier(.65,0,.35,1) both !important}` +
+      `@keyframes wpcOut{from{transform:none;opacity:1}to{transform:translateY(calc(var(--dir,-1) * 100%));opacity:1}}` +
+      `@keyframes wpcIn{from{transform:translateY(calc(var(--dir,-1) * -100%));opacity:1}to{transform:none;opacity:1}}` +
+      /* two-digit scores: clip only top/bottom (for the roll animation), never the sides */
+      `.score{overflow:visible !important;clip-path:inset(0 -200px 0 -200px)}` +
+      (v ? `.srv i{width:${v}px !important;height:${v}px !important;flex:none}.srv{gap:${Math.round(v * .45)}px !important}` : '') +
+      /* dots column keeps a fixed width so resizing / switching dots never pushes the score */
+      `.srv{width:18px !important;min-width:18px !important;max-width:18px !important;align-items:center !important;overflow:visible !important}` +
+      `.srv{translate:${dx}px 0}.score{translate:${sx}px 0}` +
+      /* extra room after the names: the card widens to fit it */
+      `.name{padding-right:${cfg.nameGap || 0}px !important;box-sizing:content-box}`;
+    if (cfg.nameGap !== gapBefore) setTimeout(() => window.WPC && window.WPC.update({}), 0);
+    setTimeout(() => window.__fitScores && window.__fitScores(), 30);
+  };
+  ap({});
+  // two-digit scores keep full size; the serve dots step left to clear the widest score
+  let fitting = false;
+  const fitScores = () => { if (fitting) return; fitting = true; setTimeout(() => fitting = false, 0);
+    const nums = [...document.querySelectorAll('.score .num')]; if (!nums.length) return;
+    const rg = document.createRange();
+    const sc0 = nums[0].parentElement, k = sc0.getBoundingClientRect().width / (sc0.offsetWidth || 1) || 1;
+    let widest = 0;
+    nums.forEach(n => { n.style.removeProperty('font-size'); rg.selectNodeContents(n); widest = Math.max(widest, rg.getBoundingClientRect().width / k); });
+    nums.forEach(n => {
+      const sc = n.parentElement, sv = sc.parentElement && sc.parentElement.querySelector('.srv'); if (!sv) return;
+      sv.style.removeProperty('translate');
+      const room = (sc.getBoundingClientRect().right - sv.getBoundingClientRect().right) / k;   // with only the slider offset
+      const need = widest + 14;                                                            // digits + breathing gap
+      if (room < need) sv.style.setProperty('translate', ((cfg.dotX || 0) - (need - room)) + 'px 0', 'important');
+    });
+  };
+  window.__fitScores = fitScores;
+  new MutationObserver(fitScores).observe(document.body, { subtree: true, childList: true, characterData: true });
+  setTimeout(fitScores, 300);
+  if (location.protocol.startsWith('http')) {
+    fetch('/state').then(r => r.json()).then(s => ap(s)).catch(() => {});
+    addEventListener('wpc-state', e => { if (e.detail) ap(e.detail); });   // from the page's one live connection
+  }
+  addEventListener('message', e => { const d = e.data && (e.data.data || e.data); if (d && typeof d === 'object') ap(d); });
+})();
+</script>
+</body>
+</html>

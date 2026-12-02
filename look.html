@@ -1,0 +1,73 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Scoreboard look: title on top, division at the bottom</title>
+<style>
+  @font-face{font-family:"Inter Tight";font-style:normal;font-weight:300 800;font-display:block;
+             src:url(assets/fonts/intertight-latin.woff2) format("woff2")}
+  :root{--meteor:linear-gradient(90deg,#ebe93e 0%,#f2d234 42%,#f6a528 80%,#fa8720 100%)}
+  html,body{margin:0;height:100%}
+  body{background:#2b2f2c;font-family:"Inter Tight",sans-serif;color:#fff;display:flex;flex-direction:column;
+       align-items:flex-start;gap:48px;padding:60px 72px;box-sizing:border-box}
+  .lbl{font:600 15px "Inter Tight",sans-serif;letter-spacing:.12em;text-transform:uppercase;color:rgba(255,255,255,.5);margin-bottom:14px}
+
+  .board{position:relative;display:inline-block;border-radius:37px;overflow:hidden;
+         background:linear-gradient(135deg,#33a04c 0%,#2b8b41 50%,#237636 100%);
+         box-shadow:0 10px 30px rgba(0,0,0,.35)}
+  /* the darker area behind the scores, like the live board */
+  .board::after{content:"";position:absolute;inset:0;pointer-events:none;
+         background:linear-gradient(90deg,rgba(0,0,0,0) 60%,rgba(0,0,0,.14) 100%)}
+
+  /* GRID: an 8px unit (U). Margins 4U on every side, 3U between every block (title / team A / team B / division),
+     3U between columns. Three columns: names (flexible) | serve dot (1U) | score (13U, right-aligned to the margin).
+     Title and division hang on the names' left edge. Text boxes are trimmed to cap height and baseline so every
+     gap measured is the visible gap between letters. Add ?grid=1 to the URL to see the grid. */
+  .board{--U:8px;--cap:.72754;padding:calc(4*var(--U));display:inline-grid;
+         grid-template-columns:auto var(--U) calc(13*var(--U));column-gap:calc(3*var(--U));
+         row-gap:calc(3*var(--U));align-items:center}
+  .head,.foot,.row{position:relative;z-index:1}
+  .head,.foot{grid-column:1 / -1;display:block;white-space:nowrap;text-transform:uppercase;
+              text-box:trim-both cap alphabetic}
+  .head{font-weight:800;font-size:calc(2*var(--U)/var(--cap));letter-spacing:.18em;line-height:1}
+  .foot{font-weight:700;font-size:calc(2*var(--U)/var(--cap));letter-spacing:.22em;line-height:1;word-spacing:0;color:rgba(255,255,255,.82)}
+  .head span,.foot span{margin-right:-.2em}
+  .meteor{color:#eee44c}
+  .foot .dot{display:inline-block;width:4px;height:4px;border-radius:50%;background:#eee44c;vertical-align:.32em;margin:0 .9em 0 .7em}
+
+  .row{display:contents}
+  .name{font-weight:800;font-size:calc(3*var(--U)/var(--cap));letter-spacing:.005em;line-height:calc(5*var(--U));text-transform:uppercase;white-space:nowrap;
+        text-box:trim-both cap alphabetic;font-kerning:normal}
+  .srv{width:var(--U);height:var(--U);border-radius:50%;justify-self:center}
+  .srv.on{background:#eee44c}
+  .num{font-weight:800;font-size:calc(8*var(--U)/var(--cap));letter-spacing:-.045em;line-height:1;text-align:right;
+       font-variant-numeric:tabular-nums;text-box:trim-both cap alphabetic;margin-right:-.03em}
+  .row.b .num{color:rgba(255,255,255,.5)}
+
+  /* grid overlay */
+  .board .ov{display:none}
+  .showgrid .board .ov{display:block;position:absolute;inset:0;z-index:5;pointer-events:none;
+     background:
+       repeating-linear-gradient(180deg,rgba(255,255,255,.12) 0 1px,transparent 1px var(--U))}
+  .showgrid .board .ov::after{content:"";position:absolute;inset:calc(4*var(--U));outline:1px dashed rgba(255,120,150,.9)}
+</style>
+</head>
+<body>
+
+<div>
+  <div class="lbl">Title on top · division at the bottom</div>
+  <div class="board"><i class="ov"></i>
+    <div class="head"><span class="meteor">World Pickleball Championship 2026</span></div>
+    <div class="row a">
+      <div class="name">Anna Leigh Waters<br>Catherine Parenteau</div><i class="srv on"></i><div class="num">20</div>
+    </div>
+    <div class="row b">
+      <div class="name">Jorja Johnson<br>Tyra Black</div><i class="srv"></i><div class="num">17</div>
+    </div>
+    <div class="foot"><span>Women&#8217;s Doubles</span><i class="dot"></i><span>Open</span><i class="dot"></i><span>Semifinals</span></div>
+  </div>
+</div>
+
+<script>if(new URLSearchParams(location.search).get("grid")==="1")document.body.classList.add("showgrid")</script>
+</body>
+</html>

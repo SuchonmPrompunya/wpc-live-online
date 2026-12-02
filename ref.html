@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script src="wpc-cloud.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a2e16">
+<title>WPC Live · Referee</title>
+<!-- The referee's phone: set up who serves, then tap the side that won each rally. Served by server.py;
+     every change goes to the scoreboard at once. Scoring follows USA Pickleball: side-out (0-0-2 start,
+     two servers, side out) or rally scoring. -->
+<style>
+  @font-face{font-family:"Archivo";font-weight:400 900;font-stretch:62% 125%;font-display:swap;
+             src:url(assets/fonts/archivo-latin.woff2) format("woff2")}
+  @font-face{font-family:"Inter Tight";font-weight:300 800;font-display:swap;
+             src:url(assets/fonts/intertight-latin.woff2) format("woff2")}
+  :root{
+    --bg:#0a2e16; --panel:#103d1f; --line:rgba(255,255,255,.14); --text:#f4f2ea; --muted:rgba(244,242,234,.62);
+    --green:#33a04c; --green2:#2c8e43; --champ:#e6cf9c; --ball:#ffc21f; --danger:#e0604f;
+    --field:#0c3419; --radius:14px;
+    --court:#1d6b37; --kitchen:#2a7d44; --courtline:rgba(255,255,255,.85);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 "Inter Tight",system-ui,sans-serif}
+  body{min-height:100svh;background:radial-gradient(900px 500px at 85% -10%,#1b5a2c 0,transparent 60%),var(--bg)}
+  main{max-width:720px;margin:0 auto;min-height:100svh;display:flex;flex-direction:column;gap:12px;
+       padding:max(14px,env(safe-area-inset-top)) 14px max(14px,env(safe-area-inset-bottom))}
+
+  header{display:flex;align-items:center;gap:12px}
+  header img{height:30px}
+  .title{min-width:0}
+  .title b{display:block;font:800 16px/1.1 "Archivo";letter-spacing:.08em;text-transform:uppercase;
+           white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .title span{display:block;font-size:12px;font-weight:600;color:var(--champ);letter-spacing:.06em;
+              white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .net-dot{margin-left:auto;width:10px;height:10px;border-radius:50%;background:var(--ball);
+           box-shadow:0 0 10px var(--ball);flex:none}
+  .net-dot.off{background:var(--danger);box-shadow:0 0 10px var(--danger)}
+
+  h2{font:800 12px/1 "Archivo";letter-spacing:.2em;text-transform:uppercase;color:var(--champ);margin:0}
+  .muted{color:var(--muted);font-size:13px;margin:0}
+
+  /* the call: server's score, receiver's score, server number */
+  .callbar{display:flex;align-items:center;gap:12px;background:var(--panel);border:1px solid var(--line);
+           border-radius:var(--radius);padding:10px 14px}
+  .call{font:900 40px/1 "Archivo";letter-spacing:.02em;font-variant-numeric:tabular-nums}
+  .call small{color:var(--ball);font-size:inherit}
+  .callbar{flex-wrap:wrap}
+  .callinfo{min-width:0;flex:1 1 110px}
+  .callinfo b{display:block;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .callinfo span{font-size:12px;color:var(--muted);font-weight:600}
+  .flash{font:800 12px/1 "Archivo";letter-spacing:.14em;text-transform:uppercase;padding:7px 10px;border-radius:999px;
+         background:var(--ball);color:#1d1600;white-space:nowrap}
+
+  .games{display:flex;flex-wrap:wrap;gap:6px}
+  .games span{font:700 12px "Inter Tight";padding:4px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+  .banner{background:var(--champ);color:#1f1a0c;border-radius:var(--radius);padding:14px 16px;
+          font:800 20px/1.15 "Archivo";letter-spacing:.04em;text-transform:uppercase}
+  .banner small{display:block;font:600 13px "Inter Tight";letter-spacing:0;text-transform:none;margin-top:4px}
+
+  /* the court, drawn the way the referee sees it */
+  .court{flex:1;min-height:380px;display:flex;padding:8px;border-radius:var(--radius);background:#0f4a24;
+         border:1px solid var(--line)}
+  .court.stack{flex-direction:column}
+  .court.side{flex-direction:row;min-height:300px}
+  .net{flex:none;opacity:.9}
+  .stack .net{height:5px;margin:0 -4px;background:repeating-linear-gradient(90deg,#fff 0 3px,transparent 3px 7px)}
+  .side .net{width:5px;margin:-4px 0;background:repeating-linear-gradient(0deg,#fff 0 3px,transparent 3px 7px)}
+  .half{flex:1;display:flex;min-width:0;min-height:0;padding:0;border:2px solid var(--courtline);border-radius:4px;
+        background:var(--court);color:var(--text);font:inherit;cursor:pointer;text-align:center;
+        transition:filter .12s,transform .08s}
+  .half:active:not(:disabled){filter:brightness(1.25);transform:scale(.99)}
+  .half:disabled{cursor:default;opacity:1}
+  .half.top{flex-direction:column}
+  .half.bottom{flex-direction:column-reverse}
+  .half.left{flex-direction:row}
+  .half.right{flex-direction:row-reverse}
+  .stack .half.top{border-bottom:0;border-radius:4px 4px 0 0}
+  .stack .half.bottom{border-top:0;border-radius:0 0 4px 4px}
+  .side .half.left{border-right:0;border-radius:4px 0 0 4px}
+  .side .half.right{border-left:0;border-radius:0 4px 4px 0}
+  .boxes{flex:1;display:flex;min-height:0;min-width:0}
+  .top .boxes,.bottom .boxes{flex-direction:row}
+  .left .boxes,.right .boxes{flex-direction:column}
+  .box{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:8px 6px}
+  .top .box+.box,.bottom .box+.box{border-left:2px solid var(--courtline)}
+  .left .box+.box,.right .box+.box{border-top:2px solid var(--courtline)}
+  .box .pn{font:800 17px/1.15 "Archivo";letter-spacing:.02em;overflow-wrap:anywhere}
+  .box .tag{font:700 11px "Inter Tight";letter-spacing:.08em;text-transform:uppercase;color:var(--champ)}
+  .box .side-lbl{font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:rgba(255,255,255,.45)}
+  .ball{width:16px;height:16px;border-radius:50%;background:var(--ball);box-shadow:0 0 12px var(--ball)}
+  .kitchen{flex:none;display:flex;align-items:center;justify-content:center;gap:10px;padding:8px;background:var(--kitchen)}
+  .half>*{align-self:stretch}
+  .top>*,.bottom>*{width:100%}
+  .left>*,.right>*{height:100%}
+  .top .kitchen{border-top:2px solid var(--courtline);height:34%}
+  .bottom .kitchen{border-bottom:2px solid var(--courtline);height:34%}
+  .left .kitchen{border-left:2px solid var(--courtline);flex-direction:column;width:38%}
+  .right .kitchen{border-right:2px solid var(--courtline);flex-direction:column;width:38%}
+  .pts{font:900 38px/1 "Archivo";font-variant-numeric:tabular-nums;background:rgba(0,0,0,.25);border-radius:10px;
+       padding:6px 12px;min-width:58px}
+  .kitchen .lbl{font-size:12px;font-weight:700;color:rgba(255,255,255,.85);max-width:100%;overflow-wrap:anywhere}
+  .side .kitchen .lbl{display:none}
+  .side .pts{font-size:32px;padding:6px 8px;min-width:0}
+  .kitchen .lbl b{display:block;font:800 13px "Archivo";letter-spacing:.06em;text-transform:uppercase;color:#fff}
+
+  /* serve picker on the setup screen */
+  .seg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .seg button{padding:12px 10px;min-width:0}
+  .seg button span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .seg button.on{background:var(--green2);border-color:var(--green2)}
+  .seg button .ball{width:12px;height:12px;flex:none;visibility:hidden}
+  .seg button.on .ball{visibility:visible}
+
+  .actions{display:flex;gap:8px;flex-wrap:wrap}
+  .actions button{flex:1}
+  button{appearance:none;border:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--text);
+         padding:13px 14px;border-radius:12px;font:700 15px "Inter Tight";cursor:pointer;
+         display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px}
+  button:active{border-color:rgba(255,255,255,.4)}
+  button.primary{background:var(--green2);border-color:var(--green2)}
+  button.primary:active{background:var(--green)}
+  button.big{font:800 18px "Archivo";letter-spacing:.1em;text-transform:uppercase;min-height:58px}
+  button.ghost{background:none;border-color:transparent;color:var(--muted);font-size:14px;min-height:40px;padding:8px}
+  button:disabled{opacity:.4;cursor:default}
+  .fixbar{display:flex;align-items:center;gap:10px;background:rgba(255,194,31,.12);border:1px solid rgba(255,194,31,.45);
+          border-radius:12px;padding:10px 12px;font-size:13px}
+  .fixbar button{flex:none;min-height:40px;padding:8px 14px}
+  .strip{background:rgba(224,96,79,.18);border:1px solid rgba(224,96,79,.55);border-radius:12px;padding:10px 12px;
+         font-size:13px;font-weight:600}
+  .center{margin:auto;text-align:center;display:grid;gap:12px;max-width:340px}
+
+  .pop{position:fixed;inset:0;background:rgba(4,20,10,.78);display:grid;place-items:center;padding:24px;z-index:9}
+  .popcard{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:24px;text-align:center;
+           width:min(360px,100%);display:grid;gap:12px}
+  .popcard .ic{font-size:44px;color:var(--ball);line-height:1}
+  .popcard b{font:900 26px "Archivo";letter-spacing:.08em;text-transform:uppercase}
+</style>
+</head>
+<body>
+<main id="app"><div class="center"><p class="muted">Loading…</p></div></main>
+
+<script>
+/* ───────── state ───────── */
+let M = null;                 // the match from the server: names, rules, match_id
+let games = [], s1 = 0, s2 = 0;
+let serving = 1, firstServer = 1;
+let serverAnchor = null, receiverAnchor = null, current = null;  // player ids (team*10 + index)
+let flipped = false;          // ends: false = team 1 at end A
+let matchOver = false;
+let setup = null;             // {servingTeam, serverAnchor, receiverAnchor} while on the setup screen
+let started = false;          // a game was started in this match (the server has a score)
+let resetup = false;          // back on setup before the first rally: Start replaces it
+let fixing = false, sideOutFlash = false, popup = null, undoSteps = 0;
+let pending = [], online = true, note = '';
+let orient = +(localStorage.getItem('wpcref.orient') || 0);  // 0..3: where end A is drawn: top, right, bottom, left
+
+/* ───────── players and positions ───────── */
+const ids = (t) => (M[`team${t}`].length ? M[`team${t}`] : ['']).map((_, i) => t * 10 + i);
+const teamName = (t) => M[`team${t}`].join(' / ') || (t === 1 ? 'Team A' : 'Team B');
+const nameOf = (id) => (id == null ? '' : M[`team${Math.floor(id / 10)}`][id % 10] || teamName(Math.floor(id / 10)));
+const isSingles = () => M.team1.length < 2 && M.team2.length < 2;
+/* WPC rally, the only scoring here: every rally scores and players never change boxes. Facing the net,
+   the serving team serves from the right on an even score and from the left on an odd one. Tied one short
+   of the target (10-10 to 11) it's serve to win: only the serving team can score, and losing the rally passes
+   the serve to the other team's right-hand player. So a game is won by 1. */
+const serveToWin = () => !matchOver && s1 === s2 && s1 === M.play_to - 1;
+const boxFor = (score) => (score % 2 === 0 ? 'even' : 'odd');
+const scoreOf = (t) => (t === 1 ? s1 : s2);
+const other = (t) => (t === 1 ? 2 : 1);
+function partnerOf(team, id) { const o = ids(team).find((x) => x !== id); return o ?? null; }
+function anchorOf(team) { return team === firstServer ? serverAnchor : receiverAnchor; }
+/* Who stands in which box. Doubles: the player set up on the right stays there all game. Singles: the one
+   player on each side stands right on the server's even score, left on odd. */
+function playerInBox(team, box) {
+  const anchor = anchorOf(team);
+  if (anchor == null) return null;
+  if (isSingles()) return box === boxFor(scoreOf(serving)) ? anchor : null;
+  return box === 'even' ? anchor : partnerOf(team, anchor);
+}
+const boxOf = (team, id) => (playerInBox(team, 'even') === id ? 'even' : 'odd');
+const receiverId = () => (current == null ? null : playerInBox(other(serving), boxOf(serving, current)));
+
+function gamesWon() { return [games.filter(([a, b]) => a > b).length, games.filter(([a, b]) => b > a).length]; }
+const needed = () => Math.floor(M.best_of / 2) + 1;
+function gameWonBy(a, b) {
+  const hi = Math.max(a, b), lo = Math.min(a, b);
+  if (hi < M.play_to || hi === lo) return null;
+  return a > b ? 1 : 2;
+}
+/* In the deciding game, teams change ends when one of them reaches half the target (a tick box on the names page). */
+function endsSwitched() {
+  if (!M.switch_ends) return false;
+  const gameNo = matchOver ? games.length : games.length + 1;
+  return gameNo === M.best_of && Math.max(s1, s2) >= Math.ceil(M.play_to / 2);
+}
+const flippedNow = () => flipped !== (setup ? false : endsSwitched());
+
+/* ───────── scoring (WPC rally) ───────── */
+function wonRally(team) {
+  if (matchOver) return;
+  const wasSwitched = endsSwitched();
+  sideOutFlash = serveToWin() && team !== serving;   // serve to win: no point, the serve changes hands
+  if (!sideOutFlash) team === 1 ? s1++ : s2++;
+  serving = team;
+  current = playerInBox(team, boxFor(scoreOf(team)));
+  if (gameWonBy(s1, s2) !== null) endGame();
+  else if (!wasSwitched && endsSwitched()) popup = { icon: '⇅', title: 'Switch ends',
+    text: `${teamName(1)} and ${teamName(2)} change ends now.` };
+  try { navigator.vibrate?.(30); } catch {}
+  render();
+  push();
+}
+
+function endGame() {
+  games.push([s1, s2]);
+  const [w1, w2] = gamesWon();
+  const last = games[games.length - 1];
+  const winner = last[0] > last[1] ? 1 : 2;
+  if (Math.max(w1, w2) >= needed()) { matchOver = true; return; }
+  popup = { icon: '✓', title: `Game ${games.length}`,
+    text: `${teamName(winner)} win ${Math.max(...last)}–${Math.min(...last)}.` +
+          ' Teams change ends. Set up the next serve.' };
+  s1 = 0; s2 = 0;
+  flipped = !flipped;                      // ends change after every game
+  setup = nextGameSetup();
+  serverAnchor = null; receiverAnchor = null; current = null; sideOutFlash = false; fixing = false;
+}
+/* The next game: the other team serves first. */
+function nextGameSetup() {
+  const t = other(firstServer);
+  return { servingTeam: t, serverAnchor: ids(t)[0], receiverAnchor: ids(other(t))[0] };
+}
+
+/* Fix a team set up the wrong way round, mid-game: same boxes, the other names. */
+function swapPlayers(team) {
+  const anchor = anchorOf(team), partner = anchor == null ? null : partnerOf(team, anchor);
+  if (partner == null) return;
+  if (team === firstServer) serverAnchor = partner; else receiverAnchor = partner;
+  if (team === serving && current != null) current = partnerOf(team, current);
+  sideOutFlash = false;
+  render();
+  push();
+}
+
+/* ───────── setup ───────── */
+function setServingTeam(t) {
+  if (setup.servingTeam === t) return;
+  setup.servingTeam = t;
+  [setup.serverAnchor, setup.receiverAnchor] = [setup.receiverAnchor, setup.serverAnchor];
+  render();
+}
+function swapSetup(team) {  // tap a side: its two players change boxes
+  const key = team === setup.servingTeam ? 'serverAnchor' : 'receiverAnchor';
+  const p = partnerOf(team, setup[key]);
+  if (p != null) { setup[key] = p; render(); }
+}
+function switchEnds() { flipped = !flipped; render(); if (!setup) push(); }
+function rotateCourt() { orient = (orient + 1) % 4; localStorage.setItem('wpcref.orient', orient); render(); }
+function beforeFirstRally() {
+  return !matchOver && s1 === 0 && s2 === 0 && serving === firstServer;
+}
+function backToSetup() {
+  setup = { servingTeam: firstServer, serverAnchor, receiverAnchor };
+  resetup = true; fixing = false; sideOutFlash = false;
+  render();
+}
+function startGame() {
+  const fresh = !started;
+  serving = firstServer = setup.servingTeam;
+  serverAnchor = setup.serverAnchor;
+  receiverAnchor = setup.receiverAnchor;
+  current = setup.serverAnchor;
+  setup = null; resetup = false; started = true; sideOutFlash = false;
+  render();
+  push(fresh);
+}
+
+/* ───────── talking to the server ───────── */
+function snapshot() {
+  return { match_id: M.match_id, games: games.map((g) => [...g]), current_score1: s1, current_score2: s2,
+    serving_team: serving, server_number: 1, first_server_team: firstServer,
+    server_anchor: serverAnchor, receiver_anchor: receiverAnchor, current_server: current,
+    status: matchOver ? 'FINISHED' : 'IN_PROGRESS', flipped };
+}
+async function call(method, path, body) {
+  const r = await fetch(path, { method, headers: { 'content-type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(d.detail || r.statusText); e.status = r.status; throw e; }
+  return d;
+}
+/* Every change is the whole score, sent in order; if the Wi-Fi drops they wait and go when it's back. */
+function push(fresh = false) { pending.push({ ...snapshot(), fresh }); flush(); }
+let flushing = false;
+async function flush() {
+  if (flushing) return;
+  flushing = true;
+  try {
+    while (pending.length) {
+      try {
+        const d = await call('POST', '/api/scoring', pending[0]);
+        pending.shift();
+        undoSteps = d.undo_steps;
+        seen = JSON.stringify(d.scoring);
+        setOnline(true);
+      } catch (e) {
+        if (e.status === 409) { pending = []; note = e.message; break; }
+        setOnline(false);
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    }
+  } finally { flushing = false; render(); }
+}
+async function undo() {
+  if (pending.length) return;  // still sending: wait
+  try {
+    load(await call('POST', '/api/undo', { match_id: M.match_id }));
+  } catch (e) { note = e.message; }
+  render();
+}
+function setOnline(v) { if (online !== v) { online = v; render(); } }
+
+/* Take the match as the server has it. */
+let seen = '';   // the score as the server last had it, to notice one changed elsewhere (a controller key)
+function load(d) {
+  M = d;
+  seen = JSON.stringify(d.scoring);
+  undoSteps = d.undo_steps;
+  const sc = d.scoring;
+  setup = null; resetup = false; fixing = false; sideOutFlash = false; popup = null;
+  if (!sc) {
+    games = []; s1 = s2 = 0; matchOver = false; started = false; flipped = false; firstServer = 2;
+    serverAnchor = receiverAnchor = current = null;
+    setup = nextGameSetup();   // team A serves first unless changed
+    return;
+  }
+  started = true;
+  games = sc.games || []; s1 = sc.current_score1; s2 = sc.current_score2;
+  serving = sc.serving_team; firstServer = sc.first_server_team;
+  serverAnchor = sc.server_anchor; receiverAnchor = sc.receiver_anchor; current = sc.current_server;
+  matchOver = sc.status === 'FINISHED'; flipped = !!sc.flipped;
+  if (games.length && !matchOver && !s1 && !s2 && serverAnchor == null) setup = nextGameSetup();  // between games
+}
+
+/* Names fixed on the names page show up here; a new match there starts over here. */
+async function poll() {
+  try {
+    const d = await call('GET', '/api/match');
+    setOnline(true);
+    if (!M || d.match_id !== M.match_id) { load(d); note = ''; render(); }
+    else if (!pending.length && !flushing && JSON.stringify(d.scoring) !== seen) { load(d); render(); }   // scored elsewhere
+    else if (!pending.length) {
+      const keys = (x) => JSON.stringify([x.team1, x.team2, x.division, x.round, x.switch_ends]);
+      const changed = keys(d) !== keys(M);
+      Object.assign(M, { team1: d.team1, team2: d.team2, division: d.division, round: d.round, switch_ends: d.switch_ends });
+      if (changed) render();
+    }
+  } catch { setOnline(false); if (!M) render(); }
+}
+
+/* ───────── drawing ───────── */
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const POS = ['top', 'right', 'bottom', 'left'];
+
+/* One team's half. Facing the net, a player's right box is on screen-left for the top half,
+   screen-right for the bottom half, at the bottom for the left half and at the top for the right
+   half. Each half's flex direction puts its kitchen against the net. */
+function half(team, pos, h) {
+  const rightFirst = pos === 'top' || pos === 'right';
+  const order = rightFirst ? ['even', 'odd'] : ['odd', 'even'];
+  const boxes = order.map((b) => {
+    const p = h.box(b);
+    return `<div class="box">
+      ${p.ball ? '<span class="ball"></span>' : ''}
+      <span class="pn">${esc(p.name)}</span>
+      ${p.tag ? `<span class="tag">${esc(p.tag)}</span>` : ''}
+      <span class="side-lbl">${b === 'even' ? 'right' : 'left'}</span>
+    </div>`;
+  }).join('');
+  return `<button class="half ${pos}" onclick="${h.action}" ${h.disabled ? 'disabled' : ''}>
+    <div class="boxes">${boxes}</div>
+    <div class="kitchen">${h.kitchen}</div>
+  </button>`;
+}
+function courtHtml(halfFor) {
+  const endA = POS[orient], endB = POS[(orient + 2) % 4];
+  const [p1, p2] = flippedNow() ? [endB, endA] : [endA, endB];
+  const at = { [p1]: 1, [p2]: 2 };
+  const [first, second] = at.top ? ['top', 'bottom'] : ['left', 'right'];
+  return `<div class="court ${at.top ? 'stack' : 'side'}">
+    ${half(at[first], first, halfFor(at[first]))}<span class="net"></span>${half(at[second], second, halfFor(at[second]))}
+  </div>`;
+}
+
+function headerHtml() {
+  const bits = [M.division, M.round].filter(Boolean).join(' · ');
+  const fmt = `WPC rally to ${M.play_to}` +
+              (M.best_of > 1 ? ` · best of ${M.best_of}` : '');
+  return `<header>
+    <img src="assets/logo-white.png" alt="">
+    <div class="title"><b>${esc(bits || 'Referee')}</b><span>${esc(fmt)}</span></div>
+    <span class="net-dot ${online ? '' : 'off'}" title="${online ? 'Connected' : 'Not connected'}"></span>
+  </header>
+  ${!online ? `<div class="strip">Not reaching the server${pending.length ? ` — ${pending.length} update${pending.length > 1 ? 's' : ''} waiting` : ''}. Keep this page open.</div>` : ''}
+  ${note ? `<div class="strip">${esc(note)} <button class="ghost" onclick="location.reload()">Reload</button></div>` : ''}`;
+}
+function gamesHtml() {
+  return games.length ? `<div class="games">${games.map((g, i) => `<span>G${i + 1} ${g[0]}–${g[1]}</span>`).join('')}</div>` : '';
+}
+
+function renderSetup() {
+  const court = courtHtml((team) => {
+    const serves = team === setup.servingTeam;
+    const anchor = serves ? setup.serverAnchor : setup.receiverAnchor;
+    const partner = partnerOf(team, anchor);
+    return {
+      action: `swapSetup(${team})`,
+      box: (b) => b === 'even'
+        ? { name: nameOf(anchor), ball: serves, tag: serves ? 'serves first' : 'receives first' }
+        : { name: partner != null ? nameOf(partner) : '' },
+      kitchen: `<span class="lbl"><b>${esc(teamName(team))}</b>${partner != null ? 'Tap to swap left / right' : ''}</span>`,
+    };
+  });
+  return `${headerHtml()}
+    ${gamesHtml()}
+    <h2>${M.best_of > 1 ? `Game ${games.length + 1} · ` : ''}Who serves first</h2>
+    <div class="seg">${[1, 2].map((t) => `<button class="${setup.servingTeam === t ? 'on' : ''}" onclick="setServingTeam(${t})">
+      <span class="ball"></span><span>${esc(teamName(t))}</span></button>`).join('')}</div>
+    ${court}
+    <div class="actions">
+      <button onclick="switchEnds()">⇅ Switch ends</button>
+      <button onclick="rotateCourt()">⟳ Rotate court</button>
+    </div>
+    <p class="muted">Rotate until the drawing matches the court from where you stand, then switch ends so each
+      team is at its real end. Whoever is in the right box serves or receives first.</p>
+    <div class="actions">
+      ${games.length && undoSteps > 0 && !resetup ? '<button onclick="undo()">↶ Undo</button>' : ''}
+      <button class="primary big" onclick="startGame()">Start</button>
+    </div>`;
+}
+
+function renderScoring() {
+  const [w1, w2] = gamesWon();
+  const rec = receiverId();
+  const callText = `${scoreOf(serving)}–${scoreOf(other(serving))}`;
+  const roleOf = (id) => {
+    if (matchOver || id == null) return {};
+    if (id === current) return { ball: true, tag: 'serves' };
+    if (id === rec) return { tag: 'receives' };
+    return {};
+  };
+  const court = courtHtml((team) => ({
+    action: fixing ? `swapPlayers(${team})` : `wonRally(${team})`,
+    disabled: matchOver,
+    box: (b) => { const id = playerInBox(team, b); return { name: id == null ? '' : nameOf(id), ...roleOf(id) }; },
+    kitchen: `<span class="pts">${scoreOf(team)}</span><span class="lbl"><b>${esc(teamName(team))}</b>${
+      matchOver ? '' : fixing ? 'Tap to swap left / right' : 'Tap = won rally'}</span>`,
+  }));
+  return `${headerHtml()}
+    ${matchOver
+      ? `<div class="banner">${esc(teamName(w1 > w2 ? 1 : 2))} win<small>${games.map((g) => `${g[0]}–${g[1]}`).join(', ')} · start the next match on the names page</small></div>`
+      : `<div class="callbar">
+          <div class="call">${callText}</div>
+          <div class="callinfo"><b>${esc(nameOf(current))}</b><span>serving${M.best_of > 1 ? ` · game ${games.length + 1} · ${w1}–${w2}` : ''}</span></div>
+          ${serveToWin() ? '<span class="flash">Serve to win</span>' : sideOutFlash ? '<span class="flash">Side out</span>' : ''}
+        </div>
+        ${gamesHtml()}`}
+    ${fixing ? `<div class="fixbar"><span><b>Fix player sides.</b> Tap a team to swap its two players. The score stays.</span>
+      <button class="primary" onclick="fixing=false; render()">Done</button></div>` : ''}
+    ${court}
+    <div class="actions">
+      <button onclick="undo()" ${undoSteps > 0 && !pending.length ? '' : 'disabled'}>↶ Undo</button>
+      <button onclick="switchEnds()">⇅ Ends</button>
+      <button onclick="rotateCourt()">⟳ Rotate</button>
+    </div>
+    ${matchOver ? '' : `<div class="actions">
+      ${isSingles() ? '' : `<button class="ghost" onclick="fixing=!fixing; render()">${fixing ? 'Stop fixing' : 'Fix player sides'}</button>`}
+      ${beforeFirstRally() ? '<button class="ghost" onclick="backToSetup()">Back to setup</button>' : ''}
+    </div>`}`;
+}
+
+function popupHtml() {
+  return popup ? `<div class="pop"><div class="popcard" role="alertdialog">
+    <div class="ic">${popup.icon}</div><b>${esc(popup.title)}</b><p class="muted" style="font-size:15px">${esc(popup.text)}</p>
+    <button class="primary big" onclick="popup=null; render()">OK</button></div></div>` : '';
+}
+
+function render() {
+  const app = document.getElementById('app');
+  if (!M) {
+    app.innerHTML = `<div class="center"><img src="assets/logo-white.png" alt="" style="height:48px;margin:0 auto">
+      <p class="muted">${online ? 'Loading…' : (window.WPC_CLOUD ? 'No internet. Points wait and are sent when it’s back.' : 'Can’t reach the WPC Live server. Same Wi-Fi as the stream PC?')}</p></div>`;
+    return;
+  }
+  app.innerHTML = (setup ? renderSetup() : renderScoring()) + popupHtml();
+}
+
+poll();
+setInterval(poll, 1500);
+</script>
+</body>
+</html>

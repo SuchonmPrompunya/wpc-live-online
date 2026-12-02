@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script src="wpc-cloud.js"></script>
+<title>WPC Stinger</title>
+<!--
+  WPC stinger transition for OBS — 1920x1080, transparent background.
+  Design it in stinger-studio.html (live preview + export).
+
+  Modes
+    stinger.html                 loops by itself (preview)
+    stinger.html?embed           driven by the studio via postMessage {cfg}|{seek}|{play}
+    stinger.html?render&cfg=...  paused; window.seek(ms) sets the frame (render-stinger.mjs)
+
+  Timeline is proportional to cfg.dur. Screen fully covered ≈ 30%–62% → transition point = 0.44 × dur.
+-->
+<style>
+  @font-face{font-family:"Archivo";font-weight:400 900;font-stretch:62% 125%;font-display:block;
+             src:url(assets/fonts/archivo-latin.woff2) format("woff2")}
+  @font-face{font-family:"Inter Tight";font-weight:300 800;font-display:block;
+             src:url(assets/fonts/intertight-latin.woff2) format("woff2")}
+  :root{
+    --dur:1600ms; --skew:-20deg; --flip:1;
+    --g1:#33a04c; --g2:#2c8e43; --g3:#237636; --deep:#0a2e16;
+    --ivory:#f4f2ea; --ivory2:#e8e5da; --champ:#e6cf9c; --ink:#0d2a17; --wpc:#2c8e43;
+    --m1:#f7e64a; --m2:#ffc21f; --m3:#f3820f;
+    --scale:1; --dy:0px; --gap:64px;
+    --leftH:150px; --wpcH:150px; --titleSize:34px; --tabSize:26px;
+    --edge:4px;
+  }
+  html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:transparent}
+  body.preview{background:#1b1b1b repeating-conic-gradient(#222 0 25%,#1b1b1b 0 50%) 0 0/40px 40px}
+  .stage{position:absolute;inset:0;overflow:hidden;transform:scaleX(var(--flip))}
+  .anim{animation-duration:var(--dur);animation-timing-function:linear;animation-fill-mode:both;animation-play-state:paused}
+
+  /* ---------- slanted bands ---------- */
+  .band{position:absolute;top:-80px;height:1240px;left:0;will-change:transform}
+  .band .skew{position:absolute;inset:0;transform:skewX(var(--skew))}
+  .meteor .skew,.t-meteor .skew{background:linear-gradient(90deg,var(--m1),var(--m2) 55%,var(--m3))}
+  .ivory .skew,.t-ivory .skew{background:linear-gradient(180deg,var(--ivory),var(--ivory2))}
+  .deep .skew{background:var(--deep)}
+  .green .skew{background:
+      repeating-linear-gradient(-58deg,rgba(255,255,255,.045) 0 1px,transparent 1px 7px),
+      radial-gradient(110% 90% at 18% 0%,rgba(255,255,255,.12),transparent 60%),
+      linear-gradient(180deg,transparent 45%,rgba(0,0,0,.12)),
+      linear-gradient(115deg,var(--g1),var(--g2) 50%,var(--g3));
+      box-shadow:-30px 0 60px rgba(0,0,0,.25)}
+  .green .skew::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:rgba(255,255,255,.22)}
+
+  .meteor{width:70px;  animation-name:sweepM}
+  .ivory {width:150px; animation-name:sweepI}
+  .deep  {width:2900px;animation-name:sweepD}
+  .green {width:2700px;animation-name:sweepG}
+  .t-ivory{width:120px;animation-name:trailI}
+  .t-meteor{width:46px;animation-name:trailM}
+
+  @keyframes sweepM{
+    0%  {transform:translateX(2200px);animation-timing-function:cubic-bezier(.3,0,.2,1)}
+    30%,100%{transform:translateX(-500px)}
+  }
+  @keyframes sweepI{
+    0%,4%{transform:translateX(2300px);animation-timing-function:cubic-bezier(.3,0,.2,1)}
+    32%,100%{transform:translateX(-420px)}
+  }
+  @keyframes sweepD{
+    0%,7%{transform:translateX(2300px);animation-timing-function:cubic-bezier(.3,0,.15,1)}
+    32% {transform:translateX(-380px)}
+    66% {transform:translateX(-420px);animation-timing-function:cubic-bezier(.6,0,.4,1)}
+    98%,100%{transform:translateX(-3400px)}
+  }
+  @keyframes sweepG{
+    0%,10%{transform:translateX(2400px);animation-timing-function:cubic-bezier(.25,0,.1,1)}
+    32% {transform:translateX(-300px)}
+    60% {transform:translateX(-360px);animation-timing-function:cubic-bezier(.65,0,.35,1)}
+    90%,100%{transform:translateX(-3200px)}
+  }
+  @keyframes trailI{
+    0%,62%{transform:translateX(2300px);animation-timing-function:cubic-bezier(.6,0,.35,1)}
+    96%,100%{transform:translateX(-700px)}
+  }
+  @keyframes trailM{
+    0%,64%{transform:translateX(2300px);animation-timing-function:cubic-bezier(.6,0,.35,1)}
+    99%,100%{transform:translateX(-600px)}
+  }
+
+  /* ---------- version: MINIMAL — one green panel with fine edge lines ---------- */
+  .edge{position:absolute;top:0;bottom:0;display:none}
+  .edge.lead{left:0;width:var(--edge);background:linear-gradient(180deg,var(--m1),var(--m2) 55%,var(--m3))}
+  .edge.lead2{left:calc(var(--edge) + 12px);width:1.5px;background:rgba(230,207,156,.85)}
+  .edge.tail{right:0;width:calc(var(--edge) * .6 + 1px);background:var(--champ)}
+  .edge.tail2{right:calc(var(--edge) * .6 + 12px);width:1.5px;background:rgba(255,255,255,.5)}
+  .v-minimal .edge,.v-split .edge{display:block}
+  .v-minimal .green .skew,.v-hairline .green .skew{box-shadow:-12px 0 40px rgba(0,0,0,.18)}
+
+  /* ---------- version: HAIRLINE — classic motion, stripes reduced to fine lines ---------- */
+  .v-hairline .meteor  {width:calc(var(--edge) * 1.2)}
+  .v-hairline .ivory   {width:calc(var(--edge) * .4 + 1px)}
+  .v-hairline .t-meteor{width:calc(var(--edge) * .8)}
+  .v-hairline .t-ivory {width:calc(var(--edge) * .4 + 1px)}
+  .v-hairline .ivory .skew,.v-hairline .t-ivory .skew{background:var(--champ)}
+
+  /* ---------- version: SPLIT — two halves cross, fine seam line ---------- */
+  .half{position:absolute;left:0;width:1920px;height:541px;overflow:hidden;display:none;will-change:transform}
+  .half .fill{position:absolute;left:0;width:1920px;height:1080px;background:
+      repeating-linear-gradient(-58deg,rgba(255,255,255,.045) 0 1px,transparent 1px 7px),
+      radial-gradient(110% 90% at 18% 0%,rgba(255,255,255,.12),transparent 60%),
+      linear-gradient(180deg,transparent 45%,rgba(0,0,0,.12)),
+      linear-gradient(115deg,var(--g1),var(--g2) 50%,var(--g3))}
+  .h-top{top:0;animation-name:splitTop} .h-top .fill{top:0}
+  .h-bot{top:539px;animation-name:splitBot} .h-bot .fill{top:-539px}
+  .h-top .edge.lead{left:0} .h-bot .edge.lead{left:auto;right:0}
+  .h-top .edge.lead2{left:calc(var(--edge) + 12px)} .h-bot .edge.lead2{left:auto;right:calc(var(--edge) + 12px)}
+  .seam{position:absolute;left:0;right:0;height:1.5px;background:linear-gradient(90deg,transparent,var(--champ) 20%,var(--champ) 80%,transparent)}
+  .h-top .seam{bottom:0} .h-bot .seam{top:0}
+  .v-split .half{display:block}
+  @keyframes splitTop{
+    0%,8%{transform:translateX(1960px);animation-timing-function:cubic-bezier(.25,0,.1,1)}
+    32%,60%{transform:none;animation-timing-function:cubic-bezier(.65,0,.35,1)}
+    90%,100%{transform:translateX(-1960px)}
+  }
+  @keyframes splitBot{
+    0%,10%{transform:translateX(-1960px);animation-timing-function:cubic-bezier(.25,0,.1,1)}
+    32%,60%{transform:none;animation-timing-function:cubic-bezier(.65,0,.35,1)}
+    92%,100%{transform:translateX(1960px)}
+  }
+
+  /* ---------- version: SOFT — dissolve with one fine light line ---------- */
+  .soft{position:absolute;inset:0;display:none;animation-name:softIn;background:
+      repeating-linear-gradient(-58deg,rgba(255,255,255,.045) 0 1px,transparent 1px 7px),
+      radial-gradient(110% 90% at 18% 0%,rgba(255,255,255,.12),transparent 60%),
+      linear-gradient(180deg,transparent 45%,rgba(0,0,0,.12)),
+      linear-gradient(115deg,var(--g1),var(--g2) 50%,var(--g3))}
+  .softline{position:absolute;top:-80px;height:1240px;left:0;width:calc(var(--edge) * .5 + 1px);display:none;animation-name:softLine}
+  .softline .skew{position:absolute;inset:0;transform:skewX(var(--skew));background:linear-gradient(180deg,transparent,var(--champ) 25%,var(--champ) 75%,transparent)}
+  .v-soft .soft,.v-soft .softline{display:block}
+  @keyframes softIn{
+    0%,4%{opacity:0;transform:scale(1.04);animation-timing-function:cubic-bezier(.3,0,.2,1)}
+    28%,62%{opacity:1;transform:none;animation-timing-function:cubic-bezier(.6,0,.4,1)}
+    92%,100%{opacity:0;transform:scale(1.02)}
+  }
+  @keyframes softLine{
+    0%,6%{transform:translateX(2200px);opacity:0;animation-timing-function:cubic-bezier(.3,0,.15,1)}
+    8%{opacity:1}
+    40%{transform:translateX(-300px);opacity:1}
+    46%,100%{transform:translateX(-300px);opacity:0}
+  }
+  .v-split .lock,.v-soft .lock{animation-name:lockFade}
+  @keyframes lockFade{
+    0%,58%{opacity:1;transform:none;animation-timing-function:cubic-bezier(.6,0,.4,1)}
+    74%,100%{opacity:0;transform:scale(.985)}
+  }
+
+  /* glint across the green while it holds */
+  .glint{position:absolute;top:-80px;height:1240px;width:260px;left:0;animation-name:glint;mix-blend-mode:soft-light}
+  .glint .skew{position:absolute;inset:0;transform:skewX(var(--skew));background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent)}
+  @keyframes glint{
+    0%,34%{transform:translateX(-600px);opacity:0;animation-timing-function:cubic-bezier(.4,0,.2,1)}
+    34.01%{opacity:1}
+    58%{transform:translateX(2200px);opacity:1} 100%{transform:translateX(2200px);opacity:0}
+  }
+
+  /* ---------- centre lockup (scoreboard style) ---------- */
+  .lock{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;animation-name:lockMove}
+  @keyframes lockMove{  /* rides out with the green band (mirrors sweepG 60%→90%) */
+    0%,60%{transform:none;animation-timing-function:cubic-bezier(.65,0,.35,1)}
+    90%,100%{transform:translateX(-2840px)}
+  }
+  .unflip{transform:scaleX(var(--flip))}
+  .pack{display:flex;flex-direction:column;align-items:center;transform:translateY(var(--dy)) scale(var(--scale))}
+  .row{display:flex;align-items:center;gap:var(--gap)}
+
+  .lleft{animation-name:inLeft}
+  .lleft img{height:var(--leftH);display:block;filter:drop-shadow(0 6px 18px rgba(0,0,0,.18))}
+
+  .divider{position:relative;width:24px;height:calc(max(var(--leftH),var(--wpcH) + var(--titleSize)*3) * 1.1);animation-name:inRule}
+  .divider::before,.divider::after{content:"";position:absolute;top:0;bottom:0;width:1px;
+        background:linear-gradient(180deg,transparent,rgba(255,255,255,.55) 20%,rgba(255,255,255,.55) 80%,transparent);transform:skewX(-7deg)}
+  .divider::before{left:6px} .divider::after{left:16px}
+  .divider i{position:absolute;left:6px;top:50%;width:11px;height:11px;margin-top:-5.5px;background:var(--champ);transform:rotate(45deg);
+          box-shadow:0 0 14px rgba(230,207,156,.7)}
+
+  .rcol{display:flex;flex-direction:column;align-items:flex-start;gap:calc(var(--titleSize)*.75)}
+  .wpc{animation-name:inRight}
+  .wpc img{height:var(--wpcH);display:block;filter:drop-shadow(0 6px 18px rgba(0,0,0,.18))}
+  .title{font-family:"Archivo",system-ui,sans-serif;font-stretch:104%;font-weight:800;color:#fff;text-transform:uppercase;
+         font-size:var(--titleSize);line-height:1.3;letter-spacing:.16em;white-space:nowrap;animation-name:inTitle}
+  .title span{display:block}
+  .title.one span{display:inline}
+  .title.one span + span::before{content:" "}
+
+  /* title in its own box under the logos */
+  .boxmode .divider{height:calc(max(var(--leftH),var(--wpcH)) * 1.15)}
+  .tbox{align-self:stretch;margin-top:calc(var(--gap)*.55);border-radius:10px;display:flex;align-items:center;justify-content:center;
+        gap:calc(var(--titleSize)*.7);padding:calc(var(--titleSize)*.55) calc(var(--titleSize)*1.1);animation-name:inBox;position:relative}
+  .tbox .title{text-align:center;animation-name:inTitleBox}
+  .tbox i{flex:none;width:calc(var(--titleSize)*.28);height:calc(var(--titleSize)*.28);background:var(--champ);transform:rotate(45deg);
+          box-shadow:0 0 12px rgba(230,207,156,.6);animation:inherit;animation-name:inTitleBox}
+  .tbox.bx-dark{background:linear-gradient(180deg,rgba(5,32,15,.38),rgba(5,32,15,.5));box-shadow:inset 0 1px 0 rgba(255,255,255,.14),inset 0 0 0 1px rgba(255,255,255,.12),0 10px 30px rgba(0,0,0,.14)}
+  .tbox.bx-outline{box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.6)}
+  .tbox.bx-ivory{background:linear-gradient(180deg,var(--ivory),var(--ivory2));box-shadow:0 10px 30px rgba(0,0,0,.18)}
+  .tbox.bx-ivory .title{color:var(--ink)}
+  .tbox.bx-ivory i{background:var(--wpc);box-shadow:none}
+  .tbox.nodots i{display:none}
+
+  .tab{margin-top:calc(var(--tabSize)*1.6);background:linear-gradient(180deg,var(--ivory),var(--ivory2));border-radius:10px;
+       padding:calc(var(--tabSize)*.62) calc(var(--tabSize)*1.3);display:flex;align-items:center;gap:calc(var(--tabSize)*.8);
+       font-family:"Archivo",system-ui,sans-serif;font-stretch:104%;font-weight:800;font-size:var(--tabSize);letter-spacing:.16em;
+       text-transform:uppercase;white-space:nowrap;color:var(--ink);box-shadow:0 10px 30px rgba(0,0,0,.18);animation-name:inTab}
+  .tab .dash{width:calc(var(--tabSize)*1.1);height:2px;background:rgba(13,42,23,.35)}
+  .tab b{color:var(--wpc);font-weight:800}
+
+  @keyframes inLeft{
+    0%,24%{opacity:0;transform:translateX(-60px);animation-timing-function:cubic-bezier(.16,1,.3,1)}
+    44%,100%{opacity:1;transform:none}
+  }
+  @keyframes inRule{
+    0%,27%{opacity:0;transform:scaleY(.2);animation-timing-function:cubic-bezier(.16,1,.3,1)}
+    45%,100%{opacity:1;transform:none}
+  }
+  @keyframes inRight{
+    0%,26%{opacity:0;transform:translateX(70px);animation-timing-function:cubic-bezier(.16,1,.3,1)}
+    46%,100%{opacity:1;transform:none}
+  }
+  @keyframes inTitle{
+    0%,29%{opacity:0;transform:translateX(80px);letter-spacing:.24em;animation-timing-function:cubic-bezier(.16,1,.3,1)}
+    50%,100%{opacity:1;transform:none;letter-spacing:.16em}
+  }
+  @keyframes inBox{
+    0%,28%{opacity:0;transform:translateY(20px);clip-path:inset(0 50% 0 50% round 10px);animation-timing-function:cubic-bezier(.16,1,.3,1)}
+    48%,100%{opacity:1;transform:none;clip-path:inset(0 0 0 0 round 10px)}
+  }
+  @keyframes inTitleBox{
+    0%,32%{opacity:0;letter-spacing:.26em;animation-timing-function:cubic-bezier(.16,1,.3,1)}
+    52%,100%{opacity:1;letter-spacing:.16em}
+  }
+  @keyframes inTab{
+    0%,31%{opacity:0;transform:translateY(24px);clip-path:inset(0 100% 0 0 round 10px);animation-timing-function:cubic-bezier(.16,1,.3,1)}
+    52%,100%{opacity:1;transform:none;clip-path:inset(0 0 0 0 round 10px)}
+  }
+  .off{display:none !important}
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="band meteor anim" id="bMeteor"><div class="skew"></div></div>
+  <div class="band ivory anim" id="bIvory"><div class="skew"></div></div>
+  <div class="band deep anim" id="bDeep"><div class="skew"></div></div>
+  <div class="band green anim" id="bGreen"><div class="skew"><i class="edge lead"></i><i class="edge lead2"></i><i class="edge tail2"></i><i class="edge tail"></i></div></div>
+  <div class="half h-top anim"><div class="fill"></div><i class="seam"></i><i class="edge lead"></i><i class="edge lead2"></i></div>
+  <div class="half h-bot anim"><div class="fill"></div><i class="seam"></i><i class="edge lead"></i><i class="edge lead2"></i></div>
+  <div class="soft anim"></div>
+  <div class="softline anim"><div class="skew"></div></div>
+  <div class="glint anim" id="glint"><div class="skew"></div></div>
+  <div class="lock anim">
+    <div class="unflip">
+      <div class="pack" id="pack">
+        <div class="row">
+          <div class="lleft anim" id="left"><img id="leftImg" src="assets/logo-dbrc-white.png" alt=""></div>
+          <div class="divider anim" id="divider"><i></i></div>
+          <div class="rcol" id="rcol">
+            <div class="wpc anim" id="wpc"><img src="assets/logo-white.png" alt="WPC Series"></div>
+            <div class="title anim" id="title"><span id="t1">World Pickleball</span><span id="t2">Championship 2026</span></div>
+          </div>
+        </div>
+        <div class="tbox bx-dark anim" id="tbox"><i></i><i class="r"></i></div>
+        <div class="tab anim" id="tab"><span id="division">Women's Doubles Open</span><i class="dash" id="dash"></i><b id="round">Semifinals</b></div>
+      </div>
+    </div>
+  </div>
+  <div class="band t-ivory anim" id="tIvory"><div class="skew"></div></div>
+  <div class="band t-meteor anim" id="tMeteor"><div class="skew"></div></div>
+</div>
+<script>
+  const DEFAULTS = {
+    style:'minimal', edge:4,
+    dur:1600, skew:20, dir:'rtl', theme:'wpc',
+    meteor:true, ivory:true, glint:true, trail:true,
+    leftLogo:true, leftSrc:'assets/logo-dbrc-white.png', leftH:150,
+    wpcLogo:true, wpcH:150, divider:true, gap:64,
+    title:true, t1:'World Pickleball', t2:'Championship 2026', titleSize:34,
+    titlePos:'box', titleLines:1, boxStyle:'dark', boxDots:true,
+    tab:true, division:"Women's Doubles Open", round:'Semifinals', tabSize:26,
+    scale:1, dy:0
+  };
+  const THEMES = {
+    wpc:   ['#33a04c','#2c8e43','#237636','#0a2e16'],
+    deep:  ['#24813c','#1d6c33','#145427','#07230f'],
+    night: ['#17502d','#113f23','#0b2f19','#051a0c'],
+    bright:['#3db357','#33a04c','#2a8a40','#0d3a1c'],
+  };
+  const $ = id => document.getElementById(id);
+  const root = document.documentElement.style;
+  let cfg = {...DEFAULTS};
+
+  function applyCfg(patch){
+    cfg = {...cfg, ...(patch||{})};
+    const c = cfg, px = v => v + 'px';
+    root.setProperty('--dur', c.dur + 'ms');
+    root.setProperty('--skew', (-c.skew) + 'deg');
+    root.setProperty('--flip', c.dir === 'ltr' ? -1 : 1);
+    const t = THEMES[c.theme] || THEMES.wpc;
+    ['--g1','--g2','--g3','--deep'].forEach((k,i) => root.setProperty(k, t[i]));
+    root.setProperty('--leftH', px(c.leftH)); root.setProperty('--wpcH', px(c.wpcH));
+    root.setProperty('--titleSize', px(c.titleSize)); root.setProperty('--tabSize', px(c.tabSize));
+    root.setProperty('--gap', px(c.gap)); root.setProperty('--scale', c.scale); root.setProperty('--dy', px(c.dy));
+    const show = (id, on) => $(id).classList.toggle('off', !on);
+    const v = ['classic','minimal','hairline','split','soft'].includes(c.style) ? c.style : 'minimal';
+    document.body.className = document.body.className.replace(/\bv-\w+/g, '').trim() + ' v-' + v;
+    root.setProperty('--edge', px(c.edge));
+    const bands = v === 'classic' || v === 'hairline';
+    show('bGreen', bands || v === 'minimal'); show('bDeep', v === 'classic');
+    show('bMeteor', bands && c.meteor); show('tMeteor', bands && c.meteor && c.trail);
+    show('bIvory', bands && c.ivory);   show('tIvory', bands && c.ivory && c.trail);
+    show('glint', c.glint);
+    const inBox = c.titlePos === 'box';
+    const title = $('title'), tbox = $('tbox');
+    if (inBox && title.parentElement !== tbox) tbox.insertBefore(title, tbox.querySelector('.r'));
+    if (!inBox && title.parentElement !== $('rcol')) $('rcol').append(title);
+    $('pack').classList.toggle('boxmode', inBox);
+    title.classList.toggle('one', +c.titleLines === 1);
+    tbox.className = 'tbox anim bx-' + (c.boxStyle || 'dark') + (c.boxDots ? '' : ' nodots');
+    show('tbox', inBox && c.title);
+    show('left', c.leftLogo); show('wpc', c.wpcLogo); show('title', c.title);
+    show('divider', c.divider && c.leftLogo && (c.wpcLogo || (c.title && !inBox)));
+    show('tab', c.tab && (c.division || c.round));
+    show('dash', c.division && c.round);
+    if ($('leftImg').getAttribute('src') !== c.leftSrc) $('leftImg').src = c.leftSrc;
+    $('t1').textContent = c.t1; $('t2').textContent = c.t2;
+    $('t1').classList.toggle('off', !c.t1); $('t2').classList.toggle('off', !c.t2);
+    $('division').textContent = c.division; $('round').textContent = c.round;
+  }
+
+  let now = 0;
+  window.seek = ms => { now = ms; document.getAnimations().forEach(a => { a.pause(); a.currentTime = ms; }); };
+  window.apply = p => { applyCfg(p); seek(now); };
+  window.getCfg = () => cfg;
+  window.ready = document.fonts.ready.then(() => Promise.all([...document.images].map(i =>
+    i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; }))));
+
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('cfg')) { try { applyCfg(JSON.parse(qs.get('cfg'))); } catch(e) { applyCfg(); } } else applyCfg();
+
+  if (qs.has('render')) seek(0);
+  else if (qs.has('live')) {
+    // WPC live (server.py): clear until told to play, then once through, with the match's division and round.
+    // The look is "my version" from the studio: presets/wpc-stinger-current.json.
+    let raf = 0;
+    const play = () => {
+      cancelAnimationFrame(raf);
+      const t0 = performance.now();
+      const tick = n => {
+        const t = n - t0;
+        seek(Math.min(t, cfg.dur));
+        if (t < cfg.dur) raf = requestAnimationFrame(tick);
+        else { raf = 0; seek(0); }
+      };
+      raf = requestAnimationFrame(tick);
+    };
+    seek(0);
+    fetch('presets/wpc-stinger-current.json', {cache: 'no-store'}).then(r => r.json())
+      .then(c => { window.apply(c); seek(0); }).catch(() => {});
+    new EventSource('/stinger-events').onmessage = e => {
+      let m = {};
+      try { m = JSON.parse(e.data) || {}; } catch {}
+      if (!m.play) return;
+      const words = {};
+      if (m.division) words.division = m.division;
+      if (m.round) words.round = m.round;
+      if (Object.keys(words).length) window.apply(words);
+      play();
+    };
+  }
+  else if (qs.has('embed')) {
+    // studio drives playback: {cfg}, {seek:ms}, {play:true, loop:bool}, {stop:true}
+    let raf = 0;
+    const stop = () => { cancelAnimationFrame(raf); raf = 0; };
+    addEventListener('message', e => {
+      const m = e.data || {};
+      if (m.cfg) window.apply(m.cfg);
+      if ('seek' in m) { stop(); seek(m.seek); }
+      if (m.stop) stop();
+      if (m.play) {
+        stop();
+        const t0 = performance.now() - (m.from || 0), loop = !!m.loop;
+        const tick = n => {
+          let t = n - t0;
+          if (loop) t = t % (cfg.dur + 900);
+          seek(Math.min(t, cfg.dur));
+          parent.postMessage({t: Math.min(t, cfg.dur)}, '*');
+          if (loop || t < cfg.dur) raf = requestAnimationFrame(tick); else { raf = 0; parent.postMessage({done:true}, '*'); }
+        };
+        raf = requestAnimationFrame(tick);
+      }
+    });
+    seek(cfg.dur * .44);
+    parent.postMessage({ready:true}, '*');
+  } else {
+    document.body.classList.add('preview');
+    const t0 = performance.now();
+    (function tick(n){ seek(Math.min((n - t0) % (cfg.dur + 1000), cfg.dur)); requestAnimationFrame(tick); })(t0);
+  }
+</script>
+</body>
+</html>

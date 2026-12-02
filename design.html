@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script src="wpc-cloud.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WPC Scoreboard Control</title>
+<style>
+  body{margin:0;background:#111;color:#ddd;font:14px/1.4 system-ui,sans-serif}
+  .stage{position:relative;width:100%;height:min(56.25vw,68vh);overflow:hidden;background:#000}
+  .bg{position:absolute;top:0;bottom:0;left:50%;width:min(100%,calc(68vh*16/9));transform:translateX(-50%)}
+  .bg.court{
+    background:
+      linear-gradient(180deg, transparent 52%, rgba(0,0,0,.25) 100%),
+      linear-gradient(170deg, #cfc6b6 0%, #bdb3a2 40%, #8b8a7a 52%, #2f6b4a 53%, #2b6244 100%);
+  }
+  .bg.court::after{ /* court lines in perspective */
+    content:"";position:absolute;left:18%;right:18%;top:56%;bottom:-10%;
+    border:3px solid rgba(255,255,255,.75);border-bottom:none;
+    background:#2f5f8f;transform:perspective(500px) rotateX(48deg);transform-origin:top;
+    box-shadow:inset 0 0 0 0 transparent;
+  }
+  .bg.checker{background:repeating-conic-gradient(#bbb 0 25%, #888 0 50%) 0 0/32px 32px}
+  .bg.black{background:#000}
+  .bg.white{background:#fff}
+  .bg.photo{background:#333 center/cover no-repeat}
+  iframe{position:absolute;left:0;top:0;width:1920px;height:1080px;border:0;transform-origin:0 0;background:transparent}
+  .controls{display:flex;flex-wrap:wrap;gap:18px;padding:14px 18px;align-items:flex-end}
+  fieldset{border:1px solid #333;border-radius:8px;padding:8px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  legend{color:#888;font-size:12px;padding:0 4px}
+  input[type=text]{background:#1c1c1c;border:1px solid #333;color:#eee;padding:6px 8px;border-radius:6px;width:180px}
+  button,select{background:#262626;border:1px solid #3a3a3a;color:#eee;padding:6px 10px;border-radius:6px;cursor:pointer}
+  button:hover{background:#333}
+  .hint{color:#777;font-size:12px;padding:0 18px 16px}
+  .drag{position:absolute;inset:0}
+  .drag.over{cursor:grab}
+  .drag.dragging{cursor:grabbing}
+  .outline{position:absolute;border:1px dashed rgba(140,220,160,.8);pointer-events:none;display:none}
+  input[type=range]{width:140px;accent-color:#5fb07a}
+  .val{color:#aaa;font-variant-numeric:tabular-nums;min-width:44px;display:inline-block}
+  code{color:#c9d8a8}
+  .gridbtn{position:absolute;top:12px;right:12px;z-index:5;font:600 13px system-ui,sans-serif;padding:7px 12px;border-radius:8px;
+           border:1px solid rgba(255,255,255,.35);background:rgba(0,0,0,.55);color:#fff;cursor:pointer}
+  .gridbtn.on{background:#ff6e96;border-color:#ff6e96;color:#200}
+</style>
+</head>
+<body>
+  <div class="stage" id="stage">
+    <div class="bg court" id="bg"></div>
+    <iframe id="sb" src="about:blank" allowtransparency="true"></iframe>
+    <div class="drag" id="drag"></div>
+    <button id="gridBtn" class="gridbtn" title="Show or hide the layout grid (studio only, never on air)">Grid: off</button>
+  </div>
+
+  <div class="controls">
+    <fieldset><legend>Team A</legend>
+      <input type="text" id="na" value="Waters / Johns">
+      <button data-d="0:-1">−</button><button data-d="0:1">+1</button><button data-tag="0">Match pt</button>
+    </fieldset>
+    <fieldset><legend>Team B</legend>
+      <input type="text" id="nb" value="Bright / Wang">
+      <button data-d="1:-1">−</button><button data-d="1:1">+1</button><button data-tag="1">Match pt</button>
+    </fieldset>
+    <fieldset><legend>Serve</legend>
+      <button id="sideout">Next server / side out</button>
+      <span id="srv"></span>
+    </fieldset>
+    <fieldset><legend>Match</legend>
+      <input type="text" id="div" value="Open Doubles" style="width:120px">
+      <input type="text" id="round" value="Finals" style="width:90px">
+      <button id="reset">Reset</button>
+      <button id="vis">Hide</button>
+    </fieldset>
+    <fieldset><legend>Size &amp; position — drag the board in the preview, scroll on it to resize</legend>
+      <label>Size <input type="range" id="scale" min="0.4" max="2" step="0.01" value="1"> <span class="val" id="scaleV">100%</span></label>
+      <label>X <input type="range" id="px" min="0" max="1920" step="1"> <span class="val" id="pxV">auto</span></label>
+      <label>Y <input type="range" id="py" min="0" max="1080" step="1"> <span class="val" id="pyV">auto</span></label>
+      <button id="snap">Snap to corner</button>
+    </fieldset>
+    <fieldset><legend>Text size</legend>
+      <label>Logo <input type="range" id="lsz" min="40" max="140" step="1" value="100"> <span class="val" id="lszV">100</span></label>
+      <label>Serve dots <input type="range" id="ssz" min="6" max="32" step="1" value="14"> <span class="val" id="sszV">14</span></label>
+      <label>Name space <input type="range" id="ngp" min="0" max="300" step="2" value="0"> <span class="val" id="ngpV">0</span></label>
+      <label>Dots position <input type="range" id="dpx" min="-120" max="120" step="1" value="0"> <span class="val" id="dpxV">0</span></label>
+      <label>Score position <input type="range" id="spx" min="-120" max="120" step="1" value="0"> <span class="val" id="spxV">0</span></label>
+      <label>Corner roundness <input type="range" id="rad" min="0" max="80" step="1" value="40"> <span class="val" id="radV">40</span></label>
+      <label>Grid margin <input type="range" id="gmg" min="16" max="56" step="4" value="32"> <span class="val" id="gmgV">32</span></label>
+    </fieldset>
+    <fieldset><legend>Tournament name</legend>
+      <label>Size <input type="range" id="tsz" min="14" max="64" step="1" value="32"> <span class="val" id="tszV">32</span></label>
+      <label>X <input type="range" id="tnx" min="-300" max="300" step="1" value="0"> <span class="val" id="tnxV">0</span></label>
+      <label>Y <input type="range" id="tny" min="-200" max="200" step="1" value="0"> <span class="val" id="tnyV">0</span></label>
+      <button id="tnreset">Reset position</button>
+    </fieldset>
+    <fieldset><legend>Match name (division · round)</legend>
+      <label>Size <input type="range" id="dsz" min="12" max="60" step="1" value="22"> <span class="val" id="dszV">22</span></label>
+      <label>X <input type="range" id="dvx" min="-300" max="300" step="1" value="0"> <span class="val" id="dvxV">0</span></label>
+      <label>Y <input type="range" id="dvy" min="-200" max="200" step="1" value="0"> <span class="val" id="dvyV">0</span></label>
+      <button id="dvreset">Reset position</button>
+    </fieldset>
+    <fieldset><legend>Colour</legend>
+      <label>Title <input type="color" id="ctitle" value="#d8efb0"></label>
+      <label>Division <input type="color" id="cdiv" value="#ffffff"></label>
+      <label>Round <input type="color" id="cround" value="#e6cf9c"></label>
+      <button id="creset">Reset colours</button>
+    </fieldset>
+    <fieldset><legend>Layout</legend>
+      <label>Board <select id="blay"><option value="side">Side by side: title and division on the left (old)</option><option value="stack">Stacked: title on top, division at the bottom (magazine)</option><option value="sidegrid">Side by side on the 8px grid (old board, rebuilt)</option></select></label>
+      <label>Title and division size <select id="bsmall"><option value="2">2 grid squares tall</option><option value="1">1 grid square tall</option></select></label>
+      <label>Title ends on vertical grid line <input type="number" id="btend" min="0" max="200" step="1" placeholder="auto" style="width:5em"> <small>(0 = the board's left edge, each line 8px; empty = the score column's line)</small></label>
+      <label><input type="checkbox" id="sgrid"> Show grid (studio only, never on air)</label>
+    </fieldset>
+    <fieldset><legend>Left column</legend>
+      <label>Layout <select id="llay"><option value="rows">Rows: name level with team A, division level with team B, tag on bottom line</option><option value="grid">Grid: name on top line, tag on the middle line, division on bottom line</option><option value="edges">Name on top line, division + tag on bottom line</option><option value="spread">Spread evenly</option><option value="stack">Stack from the top (like the sketch)</option></select></label>
+      <label>In the space <select id="lfill"><option value="">Nothing</option><option value="line">Team divider carried across</option><option value="logo">WPC mark</option></select></label>
+    </fieldset>
+    <fieldset><legend>Gradients</legend>
+      <label>Style <select id="lstyle"><option value="flat">Flat yellow (sketch)</option><option value="v2">Gradient text (v2)</option><option value="mix">Mix: v2 green and black, flat light yellow</option></select></label>
+      <label>Card from <input type="color" id="gcA" value="#33a04c"></label>
+      <label>to <input type="color" id="gcB" value="#237636"></label>
+      <label>Text from <input type="color" id="gtA" value="#ebe93e"></label>
+      <label>to <input type="color" id="gtB" value="#fa8720"></label>
+      <button id="greset">Reset gradients</button>
+    </fieldset>
+    <fieldset><legend>Design — pick which one is on screen</legend>
+      <select id="design">
+        <option value="wpc-hongkong-scoreboard.html">★ WPC Hong Kong scoreboard (saved)</option>
+        <option value="rows-art-v3.html">A · Rows + picture, title on highlight bands (latest)</option>
+        <option value="rows-art-v2.html">B · Rows + picture, title one line over picture</option>
+        <option value="rows-v4.html">C · Rows, lime title, no picture</option>
+        <option value="rows-v4-nologo.html">C2 · Rows, no logo — tournament name in the logo spot</option>
+        <option value="favourite-v2.html">D · Favourite 2 · green card + light division tab</option>
+        <option value="favourite-v1.html">E · Favourite 1 · logo column + cream tab</option>
+        <option value="green-v1.html">G · Green version (E in all green)</option>
+        <option value="oneline-v1.html">F · One line, mirrored teams</option>
+      </select>
+    </fieldset>
+    <fieldset><legend>Look</legend>
+      <label><input type="checkbox" id="art"> Picture</label>
+      <select id="pos"><option value="bl">bottom-left</option><option value="br">bottom-right</option><option value="tl">top-left</option><option value="tr">top-right</option></select>
+      <select id="bgsel"><option value="court">mock court</option><option value="checker">transparency</option><option value="black">black</option><option value="white">white</option><option value="photo">your image…</option></select>
+      <input type="file" id="file" accept="image/*" hidden>
+    </fieldset>
+  </div>
+  <p class="hint">Changes here go live to OBS instantly (OBS Browser Source: <code>http://&lt;this computer&gt;:8080/index.html</code>, 1920×1080). Other services: <code>POST /state</code> with JSON — see server.py.</p>
+
+<script>
+  const sb = document.getElementById('sb');
+  // opened from WPC Live (/design): preview the board that goes on air, with the live match
+  sb.src = 'scoreboard.html';   // design.html lives beside the live board
+  const stage = document.getElementById('stage');
+  const fit = () => {
+    const k = Math.min(stage.clientWidth / 1920, stage.clientHeight / 1080);
+    sb.style.transform = `scale(${k})`;
+    sb.style.left = ((stage.clientWidth - 1920 * k) / 2) + 'px';
+  };
+  addEventListener('resize', fit); fit();
+
+  const s = { teams: [{ name: '', score: 0, tag: '' }, { name: '', score: 0, tag: '' }], serving: 0, server: 2 };
+  // via server.py: POST to /state -> every overlay (this preview AND OBS) updates live
+  const live = location.protocol.startsWith('http');
+  // opened from WPC Live: the look also goes straight into this page's preview, so it changes at once even when
+  // the browser has no free connection left for the preview's own live feed (Chrome allows 6 per server)
+  const LOOK = ['pos', 'x', 'y', 'scale', 'art', 'titleSize', 'titleX', 'titleY', 'divSize', 'divX', 'divY', 'logoSize',
+    'titleColor', 'divColor', 'roundColor', 'dotSize', 'dotX', 'scoreX', 'nameGap', 'radius',
+    'margin', 'cardA', 'cardB', 'textA', 'textB', 'style', 'layout', 'smallU', 'titleEnd', 'leftLayout', 'leftFill'];
+  const wpcLive = true;
+  const send = (p) => {
+    if (!live) return sb.contentWindow.postMessage({ type: 'wpc:update', data: p }, '*');
+    if (wpcLive) {
+      const look = Object.fromEntries(Object.entries(p).filter(([k]) => LOOK.includes(k)));
+      if (Object.keys(look).length) sb.contentWindow.postMessage({ type: 'wpc:update', data: look }, '*');
+    }
+    return fetch('/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p) });
+  };
+  const $ = (id) => document.getElementById(id);
+
+  function push() {
+    s.teams[0].name = $('na').value; s.teams[1].name = $('nb').value;
+    $('srv').textContent = `Team ${s.serving ? 'B' : 'A'} · server ${s.server}`;
+    send({ ...s, division: $('div').value, round: $('round').value });
+  }
+  document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
+    const [i, d] = b.dataset.d.split(':').map(Number);
+    s.teams[i].score = Math.max(0, s.teams[i].score + d); push();
+  });
+  $('sideout').onclick = () => {
+    if (s.server === 1) s.server = 2; else { s.server = 1; s.serving = 1 - s.serving; }
+    push();
+  };
+  document.querySelectorAll('[data-tag]').forEach(b => b.onclick = () => {
+    const i = +b.dataset.tag; s.teams[i].tag = s.teams[i].tag ? '' : 'Match point'; push();
+  });
+  let shown = true;
+  $('vis').onclick = () => { shown = !shown; $('vis').textContent = shown ? 'Hide' : 'Show'; send({ visible: shown }); };
+  $('reset').onclick = () => { s.teams.forEach(t => t.score = 0); s.serving = 0; s.server = 2; push(); };
+  ['na', 'nb', 'div', 'round'].forEach(id => $(id).oninput = push);
+
+  /* ---------- size & position ---------- */
+  const lay = { scale: 1, x: null, y: null };
+  function showLay() {
+    $('scale').value = lay.scale; $('scaleV').textContent = Math.round(lay.scale * 100) + '%';
+    $('pxV').textContent = lay.x == null ? 'auto' : Math.round(lay.x);
+    $('pyV').textContent = lay.y == null ? 'auto' : Math.round(lay.y);
+    if (lay.x != null) $('px').value = lay.x;
+    if (lay.y != null) $('py').value = lay.y;
+  }
+  let pending = null, raf = 0;
+  function sendLay(p) {                      // coalesce rapid updates to one per frame
+    pending = { ...(pending || {}), ...p };
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; send(pending); pending = null; });
+  }
+  const k = () => sb.getBoundingClientRect().width / 1920;
+  function boardRect() {                     // board box in 1920x1080 canvas units
+    try { const r = sb.contentDocument.getElementById('board').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }
+    catch { return null; }
+  }
+  function toCanvas(e) { const r = sb.getBoundingClientRect(); return { x: (e.clientX - r.left) / k(), y: (e.clientY - r.top) / k() }; }
+  function clampXY(x, y) {
+    const b = boardRect(); const w = b ? b.w : 700, h = b ? b.h : 180;
+    return { x: Math.max(0, Math.min(1920 - w, x)), y: Math.max(0, Math.min(1080 - h, y)) };
+  }
+  function freeze() {                        // switch from a corner preset to free position, without a jump
+    if (lay.x != null) return;
+    const b = boardRect(); if (!b) return;
+    lay.x = Math.round(b.x); lay.y = Math.round(b.y);
+  }
+  const inside = (p, b) => b && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+  let drag = null;
+  const dz = $('drag');
+  dz.addEventListener('pointermove', e => {
+    const p = toCanvas(e);
+    if (!drag) { dz.classList.toggle('over', inside(p, boardRect())); return; }
+    const c = clampXY(drag.bx + p.x - drag.px, drag.by + p.y - drag.py);
+    lay.x = Math.round(c.x); lay.y = Math.round(c.y); showLay(); sendLay({ x: lay.x, y: lay.y });
+  });
+  dz.addEventListener('pointerdown', e => {
+    const p = toCanvas(e); if (!inside(p, boardRect())) return;
+    freeze();
+    drag = { px: p.x, py: p.y, bx: lay.x, by: lay.y };
+    dz.setPointerCapture(e.pointerId); dz.classList.add('dragging');
+  });
+  const endDrag = () => { drag = null; dz.classList.remove('dragging'); };
+  dz.addEventListener('pointerup', endDrag); dz.addEventListener('pointercancel', endDrag);
+  dz.addEventListener('wheel', e => {
+    if (!inside(toCanvas(e), boardRect())) return;
+    e.preventDefault(); freeze();
+    lay.scale = Math.max(.4, Math.min(2, +(lay.scale * (e.deltaY < 0 ? 1.04 : 1 / 1.04)).toFixed(3)));
+    showLay(); sendLay({ scale: lay.scale, x: lay.x, y: lay.y });
+  }, { passive: false });
+  $('scale').oninput = e => { freeze(); lay.scale = +e.target.value; showLay(); sendLay({ scale: lay.scale, x: lay.x, y: lay.y }); };
+  $('px').oninput = e => { freeze(); lay.x = +e.target.value; showLay(); sendLay({ x: lay.x, y: lay.y }); };
+  $('py').oninput = e => { freeze(); lay.y = +e.target.value; showLay(); sendLay({ x: lay.x, y: lay.y }); };
+  $('art').onchange = e => send({ art: e.target.checked });
+  const sz = (id, key) => { $(id).oninput = e => { $(id + 'V').textContent = e.target.value; sendLay({ [key]: +e.target.value }); }; };
+  sz('tsz', 'titleSize'); sz('dsz', 'divSize'); sz('lsz', 'logoSize'); sz('ssz', 'dotSize'); sz('dpx', 'dotX'); sz('ngp', 'nameGap'); sz('spx', 'scoreX'); sz('tnx', 'titleX'); sz('tny', 'titleY'); sz('dvx', 'divX'); sz('dvy', 'divY'); sz('rad', 'radius'); sz('gmg', 'margin');
+  $('dvreset').onclick = () => { ['dvx', 'dvy'].forEach(id => { $(id).value = 0; $(id + 'V').textContent = 0; }); send({ divX: 0, divY: 0 }); };
+  $('tnreset').onclick = () => { ['tnx', 'tny'].forEach(id => { $(id).value = 0; $(id + 'V').textContent = 0; }); send({ titleX: 0, titleY: 0 }); };
+  [['ctitle', 'titleColor'], ['cdiv', 'divColor'], ['cround', 'roundColor']].forEach(([id, k]) => { $(id).oninput = e => sendLay({ [k]: e.target.value }); });
+  const GRAD = [['gcA', 'cardA', '#33a04c'], ['gcB', 'cardB', '#237636'], ['gtA', 'textA', '#ebe93e'], ['gtB', 'textB', '#fa8720']];
+  GRAD.forEach(([id, k]) => { $(id).oninput = e => sendLay({ [k]: e.target.value }); });
+  $('lstyle').onchange = e => send({ style: e.target.value });
+  $('blay').onchange = e => send({ layout: e.target.value });
+  $('bsmall').onchange = e => send({ smallU: +e.target.value });
+  $('btend').oninput = e => { const v = e.target.value.trim(); send({ titleEnd: v === '' ? null : Math.max(0, Math.round(+v)) }); };
+  // grid overlay: only this page's preview frame gets it (not sent to the server, so OBS never shows it)
+  const gridOn = () => localStorage.getItem('wpcStudioGrid') === '1';
+  const pushGrid = () => { try { sb.contentWindow.postMessage({ type: 'wpc:studio', grid: gridOn() }, '*'); } catch (e) {} };
+  $('sgrid').checked = gridOn();
+  const showGridState = () => { const on = gridOn(); $('sgrid').checked = on; $('gridBtn').textContent = 'Grid: ' + (on ? 'on' : 'off'); $('gridBtn').classList.toggle('on', on); };
+  const setGrid = on => { localStorage.setItem('wpcStudioGrid', on ? '1' : '0'); showGridState(); pushGrid(); };
+  $('sgrid').onchange = e => setGrid(e.target.checked);
+  $('gridBtn').onclick = () => setGrid(!gridOn());
+  showGridState();
+  sb.addEventListener('load', pushGrid); pushGrid();
+  $('llay').onchange = e => send({ leftLayout: e.target.value });
+  $('lfill').onchange = e => send({ leftFill: e.target.value });   // flat: "Text from" is the one yellow
+  $('greset').onclick = () => { const d = {}; GRAD.forEach(([id, k, v]) => { $(id).value = v; d[k] = null; }); send(d); };
+  $('creset').onclick = () => { const d = { titleColor: '#d8efb0', divColor: '#ffffff', roundColor: '#e6cf9c' }; $('ctitle').value = d.titleColor; $('cdiv').value = d.divColor; $('cround').value = d.roundColor; send(d); };
+  $('design').onchange = e => send({ design: e.target.value });
+  $('snap').onclick = () => { lay.x = lay.y = null; showLay(); send({ x: null, y: null, pos: $('pos').value }); };
+  $('pos').onchange = e => { lay.x = lay.y = null; showLay(); send({ pos: e.target.value, x: null, y: null }); };
+  showLay();
+  $('bgsel').onchange = e => {
+    if (e.target.value === 'photo') { $('file').click(); return; }
+    $('bg').className = 'bg ' + e.target.value; $('bg').style.backgroundImage = '';
+  };
+  $('file').onchange = e => {
+    const f = e.target.files[0]; if (!f) return;
+    $('bg').className = 'bg photo'; $('bg').style.backgroundImage = `url(${URL.createObjectURL(f)})`;
+  };
+  // start from whatever the server already has, so a reload never resets a live match
+  if (live) fetch('/state').then(r => r.json()).then(st => {
+    (st.teams || []).forEach((t, i) => { Object.assign(s.teams[i], t); });
+    if (st.teams?.[0]?.name) $('na').value = st.teams[0].name;
+    if (st.teams?.[1]?.name) $('nb').value = st.teams[1].name;
+    if (st.serving !== undefined) s.serving = st.serving;
+    if (st.server !== undefined) s.server = st.server;
+    if (st.division) $('div').value = st.division;
+    if (st.round) $('round').value = st.round;
+    if (st.pos) $('pos').value = st.pos;
+    if (st.design) $('design').value = st.design;
+    if (st.titleColor) $('ctitle').value = st.titleColor;
+    [['gcA', 'cardA'], ['gcB', 'cardB'], ['gtA', 'textA'], ['gtB', 'textB']].forEach(([id, k]) => { if (st[k]) $(id).value = st[k]; });
+    $('lstyle').value = ['flat', 'mix'].includes(st.style) ? st.style : 'v2';
+    $('blay').value = st.layout === 'stack' || st.layout === 'sidegrid' ? st.layout : 'side';
+    $('bsmall').value = String(st.smallU) === '1' ? '1' : '2';
+    if (document.activeElement !== $('btend')) $('btend').value = Number.isFinite(+st.titleEnd) && st.titleEnd !== null && st.titleEnd !== '' ? st.titleEnd : '';
+    $('llay').value = ['spread', 'stack', 'grid', 'rows'].includes(st.leftLayout) ? st.leftLayout : 'edges';
+    $('lfill').value = ['line', 'logo'].includes(st.leftFill) ? st.leftFill : '';
+    if (st.margin != null) { $('gmg').value = st.margin; $('gmgV').textContent = st.margin; }
+    if (st.divColor) $('cdiv').value = st.divColor;
+    if (st.roundColor) $('cround').value = st.roundColor;
+    if (st.titleSize) { $('tsz').value = st.titleSize; $('tszV').textContent = st.titleSize; }
+    if (st.titleX !== undefined) { $('tnx').value = st.titleX; $('tnxV').textContent = st.titleX; }
+    if (st.titleY !== undefined) { $('tny').value = st.titleY; $('tnyV').textContent = st.titleY; }
+    if (st.divX !== undefined) { $('dvx').value = st.divX; $('dvxV').textContent = st.divX; }
+    if (st.divY !== undefined) { $('dvy').value = st.divY; $('dvyV').textContent = st.divY; }
+    if (st.nameGap !== undefined) { $('ngp').value = st.nameGap; $('ngpV').textContent = st.nameGap; }
+    if (st.dotX !== undefined) { $('dpx').value = st.dotX; $('dpxV').textContent = st.dotX; }
+    if (st.scoreX !== undefined) { $('spx').value = st.scoreX; $('spxV').textContent = st.scoreX; }
+    if (st.dotSize) { $('ssz').value = st.dotSize; $('sszV').textContent = st.dotSize; }
+    if (st.logoSize) { $('lsz').value = st.logoSize; $('lszV').textContent = st.logoSize; }
+    if (st.radius != null) { $('rad').value = st.radius; $('radV').textContent = st.radius; }
+    if (st.divSize) { $('dsz').value = st.divSize; $('dszV').textContent = st.divSize; }
+    $('art').checked = !!st.art;
+    if (typeof st.scale === 'number') lay.scale = st.scale;
+    if (typeof st.x === 'number' && typeof st.y === 'number') { lay.x = st.x; lay.y = st.y; }
+    showLay();
+    push();
+  });
+  else sb.onload = push;
+</script>
+</body>
+</html>

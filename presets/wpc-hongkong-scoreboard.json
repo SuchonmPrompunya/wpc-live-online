@@ -1,0 +1,23 @@
+{
+  "x": 24,
+  "y": 28,
+  "scale": 1.52,
+  "art": false,
+  "pos": "tl",
+  "titleSize": 22,
+  "divSize": 24.4,
+  "logoSize": 133,
+  "titleColor": "#eee581",
+  "design": "wpc-hongkong-scoreboard.html",
+  "dotSize": 18,
+  "dotX": -6,
+  "scoreX": -2,
+  "nameGap": 26,
+  "radius": 37,
+  "textB": "#fabe21",
+  "style": "mix",
+  "leftLayout": "rows",
+  "layout": "side",
+  "smallU": 1,
+  "titleEnd": 46
+}
