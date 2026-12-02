@@ -12,7 +12,8 @@
   const qs = new URLSearchParams(location.search);
   if (qs.get('cloud') === '1') localStorage.setItem('wpcCloud', '1');
   if (qs.get('cloud') === '0') localStorage.removeItem('wpcCloud');
-  const on = location.hostname.endsWith('.github.io') || localStorage.getItem('wpcCloud') === '1';
+  const on = location.hostname.endsWith('.github.io') || /(^|\.)drillyard\.live$/.test(location.hostname) ||
+    localStorage.getItem('wpcCloud') === '1';
   if (!on) return;
   window.WPC_CLOUD = true;
 
