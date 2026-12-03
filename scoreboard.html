@@ -83,6 +83,7 @@ try { if (parent !== window && parent.__wpcRelay) window.EventSource = function 
   .srv i{width:18px;height:18px;border-radius:50%;background:var(--idle);opacity:0;transform:scale(.4);transition:opacity .35s var(--e),transform .45s var(--e),background .35s,box-shadow .35s}
   .serving .srv i{opacity:1;transform:none}
   .serving .srv i:nth-child(2){transition-delay:.05s}
+  .row:not(.serving) .srv i{transition:none}   /* the old server's dot goes at once: never two dots during a hand-over */
   .srv i.on{background:radial-gradient(circle at 38% 32%,#fff6c4 0,var(--ball-a) 30%,var(--ball-b) 100%);box-shadow:0 0 8px rgba(243,161,15,.45)}
   .score{position:relative;flex:none;width:80px;height:90px;margin-left:26px;overflow:hidden}
   /* earlier games of the match, one small column each, before the serve dots. A new column grows from zero
@@ -282,6 +283,7 @@ try { if (parent !== window && parent.__wpcRelay) window.EventSource = function 
   #sk .sk-name{font-weight:800;font-size:calc(3*var(--U)/var(--cap));letter-spacing:.005em;line-height:calc(5*var(--U));text-transform:uppercase;white-space:nowrap;
                text-box:trim-both cap alphabetic;transition:color .5s var(--e)}
   #sk .sk-srv{width:var(--U);height:var(--U);border-radius:50%;justify-self:center;background:var(--skY);opacity:0;transition:opacity .3s var(--e)}
+  #sk .sk-srv:not(.on){transition:none}   /* the old dot goes at once: never two during a hand-over */
   #sk .sk-srv.on{opacity:1}
   #sk .sk-num{font-weight:800;font-size:calc(8*var(--U)/var(--cap));letter-spacing:-.045em;line-height:1;text-align:right;font-variant-numeric:tabular-nums;
               text-box:trim-both cap alphabetic;margin-right:-.03em;transition:color .5s var(--e)}
